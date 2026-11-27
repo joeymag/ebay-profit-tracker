@@ -18,8 +18,10 @@ export const navItems = [
   { title: "Order map", href: "/map", icon: "map" as const, group: "main" as const },
   { title: "Inventory map", href: "/inventory-map", icon: "layout-grid" as const, group: "main" as const },
   { title: "Products", href: "/products", icon: "package" as const, group: "main" as const },
-  { title: "Bag labels", href: "/product-labels", icon: "printer" as const, group: "main" as const },
+  { title: "Bag labels", href: "/bag-labels", icon: "printer" as const, group: "main" as const },
+  { title: "Product labels", href: "/product-labels", icon: "tag" as const, group: "main" as const },
   { title: "Stock labels", href: "/stock-labels", icon: "barcode" as const, group: "main" as const },
+
   { title: "Stock control", href: "/stock", icon: "scan-barcode" as const, group: "main" as const },
   { title: "Accounting", href: "/accounting", icon: "landmark" as const, group: "main" as const },
   { title: "eBay calculator", href: "/ebay-calculator", icon: "calculator" as const, group: "tools" as const },

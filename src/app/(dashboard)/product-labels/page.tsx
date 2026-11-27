@@ -1,23 +1,15 @@
-import { ProductBagLabelPanel } from "@/components/labels/product-bag-label-panel";
+import { ProductLabelPanel } from "@/components/labels/product-label-panel";
 import { DashboardHeader } from "@/components/layout/dashboard-header";
 
-type ProductLabelsPageProps = {
-  searchParams: Promise<{ sku?: string }>;
-};
-
-export default async function ProductLabelsPage({
-  searchParams,
-}: ProductLabelsPageProps) {
-  const params = await searchParams;
-
+export default function ProductLabelsPage() {
   return (
     <>
       <DashboardHeader
-        title="Bag labels"
-        description="Print 4×6 stickers for product bags with logo, name, cut line, and QR code"
+        title="Product labels"
+        description="Print 4×6 labels with company branding and free-typed product text"
       />
       <div className="flex flex-1 flex-col gap-6 p-5 md:p-10">
-        <ProductBagLabelPanel initialSku={params.sku?.trim() ?? ""} />
+        <ProductLabelPanel />
       </div>
     </>
   );

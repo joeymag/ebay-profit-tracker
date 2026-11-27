@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 export function PrintBagLabelButton({ sku }: { sku: string }) {
   return (
     <Link
-      href={`/product-labels?sku=${encodeURIComponent(sku)}`}
+      href={`/bag-labels?sku=${encodeURIComponent(sku)}`}
       className={cn(buttonVariants({ variant: "outline", size: "sm" }), "gap-1")}
     >
       <Printer className="size-4" />
