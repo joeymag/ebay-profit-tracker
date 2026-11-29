@@ -65,12 +65,54 @@ function parseNumber(value: string | undefined): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-function collectImages(images: RawProduct["Images"]): string[] {
-  const urls = [images?.image, images?.thumbnail, images?.small_image]
-    .map((url) => url?.trim() || "")
-    .filter(Boolean);
-  const unique = [...new Set(urls)];
-  return unique.filter((url) => !/placeholder/i.test(url));
+function collectUrlsFromUnknown(value: unknown, into: string[]) {
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (/^https?:\/\//i.test(trimmed)) into.push(trimmed);
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) collectUrlsFromUnknown(item, into);
+    return;
+  }
+  if (value && typeof value === "object") {
+    for (const nested of Object.values(value as Record<string, unknown>)) {
+      collectUrlsFromUnknown(nested, into);
+    }
+  }
+}
+
+/** Prefer main/base image keys first, then any other http(s) URLs under Images. */
+function collectImages(images: RawProduct["Images"] | unknown): string[] {
+  const preferred: string[] = [];
+  const rest: string[] = [];
+
+  if (images && typeof images === "object" && !Array.isArray(images)) {
+    const record = images as Record<string, unknown>;
+    for (const key of ["image", "base_image", "main", "thumbnail", "small_image"]) {
+      collectUrlsFromUnknown(record[key], preferred);
+    }
+    for (const [key, value] of Object.entries(record)) {
+      if (
+        key === "image" ||
+        key === "base_image" ||
+        key === "main" ||
+        key === "thumbnail" ||
+        key === "small_image"
+      ) {
+        continue;
+      }
+      collectUrlsFromUnknown(value, rest);
+    }
+  } else {
+    collectUrlsFromUnknown(images, rest);
+  }
+
+  return [...new Set([...preferred, ...rest])];
+}
+
+export function isPlaceholderImageUrl(url: string): boolean {
+  return /placeholder/i.test(url);
 }
 
 function normalizeProduct(raw: RawProduct): SupplierFeedProduct | null {

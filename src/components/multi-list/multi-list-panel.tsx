@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import {
+  isPlaceholderImageUrl,
   parseSupplierFeedJson,
   type SupplierFeedProduct,
 } from "@/lib/multi-list/supplier-feed";
@@ -328,9 +329,6 @@ export function MultiListPanel() {
                   <CardDescription>
                     Stock {selected.stockCode}
                     {selected.barcode ? ` · Barcode ${selected.barcode}` : ""}
-                    {selected.imageUrls.length === 0
-                      ? " · Feed has no usable images — paste image URLs below"
-                      : ""}
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
@@ -472,6 +470,34 @@ export function MultiListPanel() {
                       className={fieldClass}
                       placeholder="https://..."
                     />
+                    {lines(draft.imageUrls).length > 0 ? (
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        {lines(draft.imageUrls)
+                          .slice(0, 6)
+                          .map((url) => (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              key={url}
+                              src={url}
+                              alt=""
+                              className="size-16 rounded border border-border/60 object-cover bg-muted"
+                            />
+                          ))}
+                      </div>
+                    ) : null}
+                    {lines(draft.imageUrls).some(isPlaceholderImageUrl) ? (
+                      <p className="text-sm text-amber-700 dark:text-amber-400">
+                        These feed URLs look like Magento placeholders (not real
+                        product photos). Replace them before pushing, or listings
+                        will use the grey placeholder image.
+                      </p>
+                    ) : null}
+                    {selected.imageUrls.length === 0 ? (
+                      <p className="text-sm text-muted-foreground">
+                        No image URLs were found on this feed product — paste
+                        direct image links above.
+                      </p>
+                    ) : null}
                   </div>
 
                   <div className="space-y-1.5">
