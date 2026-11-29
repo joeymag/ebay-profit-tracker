@@ -14,6 +14,7 @@ export const navItems = [
   { title: "eBay listings", href: "/ebay-listings", icon: "tags" as const, group: "main" as const },
   { title: "Amazon listings", href: "/amazon-listings", icon: "store" as const, group: "main" as const },
   { title: "Temu listings", href: "/temu-listings", icon: "package-plus" as const, group: "main" as const },
+  { title: "Multi-list", href: "/multi-list", icon: "layers" as const, group: "main" as const },
   { title: "Amazon repricer", href: "/amazon-repricer", icon: "percent" as const, group: "main" as const },
   { title: "eBay messages", href: "/ebay-messages", icon: "mail" as const, group: "main" as const },
   { title: "Order map", href: "/map", icon: "map" as const, group: "main" as const },
