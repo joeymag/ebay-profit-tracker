@@ -76,14 +76,14 @@ function shopifyCarrierName(carrier: string | null | undefined): string | undefi
 }
 
 /**
- * Amazon order import is off unless explicitly enabled.
- * The Orders API does not return full customer addresses, so new Amazon
- * orders are not created or cancelled in Shopify. Fees, listings, and the
- * repricer stay connected. Set AMAZON_ORDER_IMPORT_ENABLED=true to turn it back on.
+ * Amazon order import is on by default.
+ * Set AMAZON_ORDER_IMPORT_ENABLED=false to pause creating/cancelling Amazon
+ * orders in Shopify. Fees, listings, and the repricer stay connected either way.
  */
 function isAmazonOrderImportEnabled(): boolean {
   const raw = process.env.AMAZON_ORDER_IMPORT_ENABLED?.trim().toLowerCase();
-  return raw === "1" || raw === "true" || raw === "on" || raw === "yes";
+  if (!raw) return true;
+  return !(raw === "0" || raw === "false" || raw === "off" || raw === "no");
 }
 
 function splitName(name: string | null): { firstName: string; lastName: string } {
