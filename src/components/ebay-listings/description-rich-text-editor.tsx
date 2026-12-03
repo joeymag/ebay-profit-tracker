@@ -7,6 +7,8 @@ import {
   AlignRight,
   Bold,
   Code,
+  Heading1,
+  Heading2,
   Italic,
   Link,
   List,
@@ -31,6 +33,8 @@ function frameDocument(body: string): string {
     body{min-height:320px;outline:none;}
     img{max-width:100%;height:auto;}
     a{color:#c2410c;}
+    h1{font-size:28px;line-height:1.25;font-weight:700;margin:0 0 12px;}
+    h2{font-size:22px;line-height:1.3;font-weight:700;margin:0 0 12px;}
   </style></head><body>${body}</body></html>`;
 }
 
@@ -75,9 +79,24 @@ export function DescriptionRichTextEditor({
     publish();
   }
 
+  function applyHeading(tag: "h1" | "h2") {
+    const doc = readyFrame();
+    if (!doc || disabled) return;
+    doc.body.focus();
+    const applied = doc.execCommand("formatBlock", false, tag);
+    if (!applied) doc.execCommand("formatBlock", false, `<${tag}>`);
+    publish();
+  }
+
   return (
     <div id={id} className="overflow-hidden rounded-lg border border-input bg-background">
       <div className="flex flex-wrap gap-1 border-b border-border/70 bg-muted/30 p-1.5">
+        <EditorButton label="Heading 1" disabled={disabled || showHtml} onClick={() => applyHeading("h1")}>
+          <Heading1 />
+        </EditorButton>
+        <EditorButton label="Heading 2" disabled={disabled || showHtml} onClick={() => applyHeading("h2")}>
+          <Heading2 />
+        </EditorButton>
         <EditorButton label="Bold" disabled={disabled} onClick={() => run("bold")}>
           <Bold />
         </EditorButton>
