@@ -86,6 +86,15 @@ function plainText(html: string): string {
     .trim();
 }
 
+/** eBay prints &lt;h1&gt; as text. Headings in the description must be h2–h6. */
+function demoteH1(html: string): string {
+  return html
+    .replace(/<h1\b([^>]*)>/gi, "<h2$1>")
+    .replace(/<\/h1>/gi, "</h2>")
+    .replace(/&lt;\s*h1\b([^&]*)&gt;/gi, "<h2$1>")
+    .replace(/&lt;\s*\/\s*h1\s*&gt;/gi, "</h2>");
+}
+
 function escapeHtml(value: string): string {
   return value
     .replace(/&/g, "&amp;")
@@ -147,6 +156,7 @@ export function cleanDescriptionBody(body: string, title: string): string {
     html = codisto[1].trim();
   }
 
+  html = demoteH1(html);
   html = html
     .replace(/<style[\s\S]*?<\/style>/gi, "")
     .replace(/<script[\s\S]*?<\/script>/gi, "")
@@ -209,10 +219,12 @@ export function applyDescriptionTemplate(
     template.includes("{{body}}") ||
     template.includes("{{image}}")
   ) {
-    return template
-      .replaceAll("{{title}}", title.trim())
-      .replaceAll("{{image}}", picture)
-      .replaceAll("{{body}}", productText);
+    return demoteH1(
+      template
+        .replaceAll("{{title}}", title.trim())
+        .replaceAll("{{image}}", picture)
+        .replaceAll("{{body}}", productText),
+    );
   }
-  return [template.trim(), productText].filter(Boolean).join("\n");
+  return demoteH1([template.trim(), productText].filter(Boolean).join("\n"));
 }
