@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Loader2, Upload } from "lucide-react";
+import { BadgeCheck, Loader2, Upload } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -93,6 +93,13 @@ function draftFromProduct(product: SupplierFeedProduct): ChannelDraft {
   return draft;
 }
 
+function listedOnTemu(product: SupplierFeedProduct, codes: Set<string>) {
+  return [product.stockCode, product.barcode ?? ""].some((value) => {
+    const key = value.trim().toLowerCase();
+    return key.length > 0 && codes.has(key);
+  });
+}
+
 function lines(value: string): string[] {
   return value
     .split(/\r?\n/)
@@ -114,6 +121,11 @@ export function MultiListPanel() {
   const [pushError, setPushError] = useState<string | null>(null);
   const [pushSuccess, setPushSuccess] = useState<string | null>(null);
   const [pushing, setPushing] = useState(false);
+  const [temuCodes, setTemuCodes] = useState<Set<string>>(new Set());
+  const [temuCheck, setTemuCheck] = useState<
+    "idle" | "loading" | "ready" | "error"
+  >("idle");
+  const [temuCheckError, setTemuCheckError] = useState<string | null>(null);
 
   const selected = useMemo(
     () => products.find((product) => product.id === selectedId) ?? null,
@@ -158,6 +170,44 @@ export function MultiListPanel() {
     }));
   }
 
+  async function loadTemuListed() {
+    setTemuCheck("loading");
+    setTemuCheckError(null);
+    try {
+      const response = await fetch("/api/multi-list/temu-listed");
+      const payload = (await response.json()) as
+        | { ok: true; codes: string[] }
+        | { ok: false; error: string };
+      if (!payload.ok) {
+        setTemuCheck("error");
+        setTemuCheckError(payload.error);
+        return;
+      }
+      setTemuCodes(
+        new Set(
+          payload.codes
+            .map((code) => code.trim().toLowerCase())
+            .filter(Boolean),
+        ),
+      );
+      setTemuCheck("ready");
+    } catch {
+      setTemuCheck("error");
+      setTemuCheckError("Could not check which products are already on Temu.");
+    }
+  }
+
+  function rememberTemuListing(product: SupplierFeedProduct) {
+    setTemuCodes((current) => {
+      const next = new Set(current);
+      for (const value of [product.stockCode, product.barcode ?? ""]) {
+        const key = value.trim().toLowerCase();
+        if (key) next.add(key);
+      }
+      return next;
+    });
+  }
+
   async function onImportFile(file: File) {
     setImportError(null);
     setPushError(null);
@@ -172,6 +222,7 @@ export function MultiListPanel() {
       }
       setProducts(next);
       selectProduct(next[0]!);
+      void loadTemuListed();
     } catch {
       setImportError("Could not parse that JSON feed.");
     }
@@ -222,6 +273,7 @@ export function MultiListPanel() {
         return;
       }
       setPushSuccess(result.message);
+      if (channel === "temu") rememberTemuListing(selected);
     } catch {
       setPushError(`Could not push to ${channel}.`);
     } finally {
@@ -264,7 +316,12 @@ export function MultiListPanel() {
         <div className="grid gap-6 lg:grid-cols-[18rem_minmax(0,1fr)]">
           <Card className="surface-card h-fit">
             <CardHeader className="pb-3">
-              <CardTitle className="text-base">Products</CardTitle>
+              <CardTitle className="flex items-center gap-2 text-base">
+                Products
+                {temuCheck === "loading" ? (
+                  <Loader2 className="size-3.5 animate-spin text-muted-foreground" />
+                ) : null}
+              </CardTitle>
               <Input
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
@@ -284,12 +341,27 @@ export function MultiListPanel() {
                       : "hover:bg-muted/60",
                   )}
                 >
-                  <span className="block font-mono text-xs text-muted-foreground">
+                  <span className="flex items-center gap-1.5 font-mono text-xs text-muted-foreground">
                     {product.stockCode}
+                    {listedOnTemu(product, temuCodes) ? (
+                      <BadgeCheck
+                        className="size-3.5 text-emerald-600"
+                        aria-label="Already on Temu"
+                      />
+                    ) : null}
                   </span>
                   <span className="line-clamp-2 leading-snug">{product.name}</span>
                 </button>
               ))}
+              {temuCheck === "ready" ? (
+                <p className="px-2 py-1 text-xs text-muted-foreground">
+                  <BadgeCheck className="mr-1 inline size-3.5 text-emerald-600" />
+                  Already listed on Temu
+                </p>
+              ) : null}
+              {temuCheckError ? (
+                <p className="px-2 py-1 text-xs text-destructive">{temuCheckError}</p>
+              ) : null}
               {filtered.length > 200 ? (
                 <p className="px-2 py-1 text-xs text-muted-foreground">
                   Showing 200 of {filtered.length}. Refine search to narrow.
@@ -325,10 +397,21 @@ export function MultiListPanel() {
             {selected ? (
               <Card className="surface-card">
                 <CardHeader>
-                  <CardTitle className="text-lg">{selected.name}</CardTitle>
+                  <CardTitle className="flex items-center gap-2 text-lg">
+                    {selected.name}
+                    {listedOnTemu(selected, temuCodes) ? (
+                      <BadgeCheck
+                        className="size-5 shrink-0 text-emerald-600"
+                        aria-label="Already on Temu"
+                      />
+                    ) : null}
+                  </CardTitle>
                   <CardDescription>
                     Stock {selected.stockCode}
                     {selected.barcode ? ` · Barcode ${selected.barcode}` : ""}
+                    {listedOnTemu(selected, temuCodes)
+                      ? " · Already on Temu"
+                      : ""}
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
