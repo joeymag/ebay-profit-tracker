@@ -14,6 +14,7 @@ import { MoneyCell } from "@/components/orders/money-cell";
 import { OrderTags } from "@/components/orders/order-tags";
 import { OnTimeDeliveryBadge } from "@/components/orders/on-time-delivery-badge";
 import { OrderTracking } from "@/components/orders/order-tracking";
+import { ShippingAddressForm } from "@/components/orders/shipping-address-form";
 import { ShippingCarrier } from "@/components/orders/shipping-carrier";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
@@ -315,35 +316,40 @@ export function OrderDetailView({
                   </p>
                 ) : null}
               </div>
-              {addressLines.length || shippingPhone ? (
-                <div>
-                  <p className="text-sm font-medium text-muted-foreground uppercase tracking-wide">
-                    Ship to
+              <div>
+                <p className="text-sm font-medium text-muted-foreground uppercase tracking-wide">
+                  Ship to
+                </p>
+                {addressLines.length ? (
+                  <address className="mt-1 space-y-0.5 text-base not-italic leading-relaxed">
+                    {addressLines.map((line) => (
+                      <p key={line}>{line}</p>
+                    ))}
+                  </address>
+                ) : (
+                  <p className="mt-1 text-base text-muted-foreground">
+                    No shipping address yet.
                   </p>
-                  {addressLines.length ? (
-                    <address className="mt-1 space-y-0.5 text-base not-italic leading-relaxed">
-                      {addressLines.map((line) => (
-                        <p key={line}>{line}</p>
-                      ))}
-                    </address>
-                  ) : null}
-                  {shippingPhone ? (
-                    <p className={addressLines.length ? "mt-2" : "mt-1"}>
-                      <a
-                        href={phoneTelHref(shippingPhone)}
-                        className="text-base font-medium text-primary hover:underline"
-                      >
-                        {shippingPhone}
-                      </a>
-                    </p>
-                  ) : null}
-                  {order.geocodeRegion ? (
-                    <p className="mt-2 text-sm text-muted-foreground">
-                      Area: {order.geocodeRegion}
-                    </p>
-                  ) : null}
+                )}
+                {shippingPhone ? (
+                  <p className={addressLines.length ? "mt-2" : "mt-1"}>
+                    <a
+                      href={phoneTelHref(shippingPhone)}
+                      className="text-base font-medium text-primary hover:underline"
+                    >
+                      {shippingPhone}
+                    </a>
+                  </p>
+                ) : null}
+                {order.geocodeRegion ? (
+                  <p className="mt-2 text-sm text-muted-foreground">
+                    Area: {order.geocodeRegion}
+                  </p>
+                ) : null}
+                <div className="mt-3">
+                  <ShippingAddressForm order={order} />
                 </div>
-              ) : null}
+              </div>
               <div>
                 <p className="text-sm font-medium text-muted-foreground uppercase tracking-wide">
                   Date
