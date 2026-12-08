@@ -6,7 +6,7 @@ export default function MultiListPage() {
     <>
       <DashboardHeader
         title="Multi-list"
-        description="Import a supplier JSON feed, fill Amazon / eBay / Temu details, then push listings"
+        description="Start from a blank product or add a supplier JSON file, then push to Amazon, eBay, or Temu"
       />
       <div className="flex flex-1 flex-col gap-6 p-5 md:p-10">
         <MultiListPanel />

@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { BadgeCheck, Loader2, Upload } from "lucide-react";
+import { BadgeCheck, Loader2, Plus, Upload } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -90,7 +90,29 @@ function draftFromProduct(product: SupplierFeedProduct): ChannelDraft {
   if (product.widthCm != null) draft.widthCm = String(product.widthCm);
   const brandHint = product.categories.find((c) => /blue spot/i.test(c));
   if (brandHint) draft.brand = "Blue Spot Tools";
+  if (product.id.startsWith("blank-")) {
+    draft.brand = "";
+    draft.quantity = "1";
+  }
   return draft;
+}
+
+function createBlankProduct(): SupplierFeedProduct {
+  return {
+    id: `blank-${crypto.randomUUID()}`,
+    barcode: null,
+    stockCode: "",
+    name: "Untitled product",
+    description: "",
+    packageContents: null,
+    heightCm: null,
+    lengthCm: null,
+    widthCm: null,
+    bulletPoints: [],
+    categories: [],
+    imageUrls: [],
+    raw: {},
+  };
 }
 
 function listedOnTemu(product: SupplierFeedProduct, codes: Set<string>) {
@@ -118,6 +140,7 @@ export function MultiListPanel() {
     temu: emptyDraft(),
   });
   const [importError, setImportError] = useState<string | null>(null);
+  const [importMessage, setImportMessage] = useState<string | null>(null);
   const [pushError, setPushError] = useState<string | null>(null);
   const [pushSuccess, setPushSuccess] = useState<string | null>(null);
   const [pushing, setPushing] = useState(false);
@@ -170,6 +193,23 @@ export function MultiListPanel() {
     }));
   }
 
+  function updateSelectedProduct(patch: Partial<SupplierFeedProduct>) {
+    if (!selectedId) return;
+    setProducts((current) =>
+      current.map((product) =>
+        product.id === selectedId ? { ...product, ...patch } : product,
+      ),
+    );
+  }
+
+  function startBlank() {
+    const product = createBlankProduct();
+    setImportError(null);
+    setImportMessage(null);
+    setProducts((current) => [product, ...current]);
+    selectProduct(product);
+  }
+
   async function loadTemuListed() {
     setTemuCheck("loading");
     setTemuCheckError(null);
@@ -210,18 +250,32 @@ export function MultiListPanel() {
 
   async function onImportFile(file: File) {
     setImportError(null);
+    setImportMessage(null);
     setPushError(null);
     setPushSuccess(null);
     try {
       const text = await file.text();
       const parsed = JSON.parse(text) as unknown;
-      const next = parseSupplierFeedJson(parsed);
-      if (!next.length) {
+      const incoming = parseSupplierFeedJson(parsed);
+      if (!incoming.length) {
         setImportError("No products found in that JSON file.");
         return;
       }
-      setProducts(next);
-      selectProduct(next[0]!);
+      const existingIds = new Set(products.map((product) => product.id));
+      const added = incoming.filter((product) => !existingIds.has(product.id));
+      const skipped = incoming.length - added.length;
+      if (!added.length) {
+        setImportError("Those products are already in the list.");
+        return;
+      }
+      setProducts((current) => [...current, ...added]);
+      selectProduct(added[0]!);
+      const addedLabel = `${added.length.toLocaleString()} product${added.length === 1 ? "" : "s"}`;
+      setImportMessage(
+        skipped > 0
+          ? `Added ${addedLabel}. ${skipped.toLocaleString()} already in the list were skipped.`
+          : `Added ${addedLabel}.`,
+      );
       void loadTemuListed();
     } catch {
       setImportError("Could not parse that JSON feed.");
@@ -285,26 +339,37 @@ export function MultiListPanel() {
     <div className="space-y-6">
       <Card className="surface-card">
         <CardHeader>
-          <CardTitle>Import supplier feed</CardTitle>
+          <CardTitle>Add products</CardTitle>
           <CardDescription>
-            Upload the supplier JSON (e.g. Blue Spot{" "}
-            <code className="text-xs">productlist-*.json</code>). Basic fields
-            load automatically; finish marketplace details in the tabs below.
+            Start with a blank product and type the details, or add products
+            from a supplier JSON file (for example Blue Spot{" "}
+            <code className="text-xs">productlist-*.json</code>). Extra files
+            are added to the list.
           </CardDescription>
         </CardHeader>
-        <CardContent className="flex flex-col gap-3 sm:flex-row sm:items-center">
-          <Input
-            type="file"
-            accept="application/json,.json"
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              if (file) void onImportFile(file);
-            }}
-          />
-          {products.length > 0 ? (
-            <p className="text-sm text-muted-foreground">
-              {products.length.toLocaleString()} products loaded
-            </p>
+        <CardContent className="flex flex-col gap-3">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            <Button type="button" variant="outline" onClick={startBlank}>
+              <Plus className="size-4" />
+              Start blank
+            </Button>
+            <Input
+              type="file"
+              accept="application/json,.json"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                if (file) void onImportFile(file);
+                event.target.value = "";
+              }}
+            />
+            {products.length > 0 ? (
+              <p className="text-sm text-muted-foreground">
+                {products.length.toLocaleString()} products
+              </p>
+            ) : null}
+          </div>
+          {importMessage ? (
+            <p className="text-sm text-muted-foreground">{importMessage}</p>
           ) : null}
           {importError ? (
             <p className="text-sm text-destructive">{importError}</p>
@@ -316,11 +381,23 @@ export function MultiListPanel() {
         <div className="grid gap-6 lg:grid-cols-[18rem_minmax(0,1fr)]">
           <Card className="surface-card h-fit">
             <CardHeader className="pb-3">
-              <CardTitle className="flex items-center gap-2 text-base">
-                Products
-                {temuCheck === "loading" ? (
-                  <Loader2 className="size-3.5 animate-spin text-muted-foreground" />
-                ) : null}
+              <CardTitle className="flex items-center justify-between gap-2 text-base">
+                <span className="flex items-center gap-2">
+                  Products
+                  {temuCheck === "loading" ? (
+                    <Loader2 className="size-3.5 animate-spin text-muted-foreground" />
+                  ) : null}
+                </span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 px-2"
+                  onClick={startBlank}
+                >
+                  <Plus className="size-3.5" />
+                  Blank
+                </Button>
               </CardTitle>
               <Input
                 value={query}
@@ -407,7 +484,9 @@ export function MultiListPanel() {
                     ) : null}
                   </CardTitle>
                   <CardDescription>
-                    Stock {selected.stockCode}
+                    {selected.stockCode.trim()
+                      ? `Stock ${selected.stockCode}`
+                      : "Add a stock code before pushing"}
                     {selected.barcode ? ` · Barcode ${selected.barcode}` : ""}
                     {listedOnTemu(selected, temuCodes)
                       ? " · Already on Temu"
@@ -416,13 +495,29 @@ export function MultiListPanel() {
                 </CardHeader>
                 <CardContent className="space-y-4">
                   <div className="grid gap-4 sm:grid-cols-2">
-                    <div className="space-y-1.5 sm:col-span-2">
+                    <div className="space-y-1.5">
+                      <label className="text-sm font-medium">Stock code</label>
+                      <Input
+                        value={selected.stockCode}
+                        onChange={(event) =>
+                          updateSelectedProduct({
+                            stockCode: event.target.value,
+                          })
+                        }
+                        placeholder="SKU used on the marketplace"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
                       <label className="text-sm font-medium">Title</label>
                       <Input
                         value={draft.title}
-                        onChange={(event) =>
-                          updateDraft({ title: event.target.value })
-                        }
+                        onChange={(event) => {
+                          const title = event.target.value;
+                          updateDraft({ title });
+                          updateSelectedProduct({
+                            name: title.trim() || "Untitled product",
+                          });
+                        }}
                       />
                     </div>
 
@@ -463,9 +558,13 @@ export function MultiListPanel() {
                       <label className="text-sm font-medium">Barcode</label>
                       <Input
                         value={draft.barcode}
-                        onChange={(event) =>
-                          updateDraft({ barcode: event.target.value })
-                        }
+                        onChange={(event) => {
+                          const barcode = event.target.value;
+                          updateDraft({ barcode });
+                          updateSelectedProduct({
+                            barcode: barcode.trim() || null,
+                          });
+                        }}
                       />
                     </div>
 
@@ -575,10 +674,9 @@ export function MultiListPanel() {
                         will use the grey placeholder image.
                       </p>
                     ) : null}
-                    {selected.imageUrls.length === 0 ? (
+                    {lines(draft.imageUrls).length === 0 ? (
                       <p className="text-sm text-muted-foreground">
-                        No image URLs were found on this feed product — paste
-                        direct image links above.
+                        Paste a direct image link for each photo, one per line.
                       </p>
                     ) : null}
                   </div>
@@ -663,6 +761,7 @@ export function MultiListPanel() {
                     type="button"
                     disabled={
                       pushing ||
+                      !selected.stockCode.trim() ||
                       !draft.title.trim() ||
                       !draft.price.trim() ||
                       !draft.imageUrls.trim() ||
