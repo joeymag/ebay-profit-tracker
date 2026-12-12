@@ -22,6 +22,8 @@ function rowToProduct(row: ProductRow, orderLineCount = 0): Product {
     imageUrl: row.image_url,
     shopifyProductId: row.shopify_product_id,
     temuSku: row.temu_sku,
+    temuPrice: row.temu_price != null ? Number(row.temu_price) : null,
+    temuPriceCurrency: row.temu_price_currency,
     updatedAt: row.updated_at,
     orderLineCount,
   };
@@ -102,7 +104,7 @@ async function fetchProductCatalogRows(): Promise<ProductCatalogRow[]> {
 
 type ProductSyncRow = Pick<
   ProductRow,
-  "sku" | "unit_cost" | "default_postage" | "temu_sku"
+  "sku" | "unit_cost" | "default_postage" | "temu_sku" | "shopify_product_id"
 >;
 
 async function fetchProductSyncRows(): Promise<ProductSyncRow[]> {
@@ -113,7 +115,9 @@ async function fetchProductSyncRows(): Promise<ProductSyncRow[]> {
   while (true) {
     const { data, error } = await supabase
       .from("products")
-      .select("sku, unit_cost, default_postage, temu_sku")
+      .select(
+        "sku, unit_cost, default_postage, temu_sku, shopify_product_id",
+      )
       .range(offset, offset + PRODUCTS_PAGE_SIZE - 1);
 
     if (error) {
@@ -257,8 +261,11 @@ export async function syncProductsFromShopifyInSupabase(): Promise<{
   }
 
   const staleSkus = existing
-    .map((row) => row.sku)
-    .filter((sku) => !shopifySkus.has(sku));
+    .filter(
+      (row) =>
+        row.shopify_product_id != null && !shopifySkus.has(row.sku),
+    )
+    .map((row) => row.sku);
 
   if (staleSkus.length) {
     for (let i = 0; i < staleSkus.length; i += UPSERT_BATCH_SIZE) {

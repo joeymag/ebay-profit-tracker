@@ -11,25 +11,114 @@ export type TemuGoodsSku = {
   /** Seller goods id sent when the product was created. */
   outGoodsSn: string | null;
   barcode: string | null;
+  /** Selling price in major currency units, when Temu returned one. */
+  price: number | null;
+  currency: string | null;
+  imageUrl: string | null;
+  specName: string | null;
+  /** True when skuId is Temu's marketplace SKU, not a seller code stand-in. */
+  marketplaceSku: boolean;
+};
+
+type TemuMoney =
+  | string
+  | number
+  | { amount?: string | number | null; currency?: string | null };
+
+type GoodsSkuInfo = {
+  skuId?: number | string;
+  skuSn?: string;
+  outSkuSn?: string;
+  extCode?: string;
+  barCode?: string;
+  skuBarCode?: string;
+  price?: TemuMoney;
+  retailPrice?: TemuMoney;
+  listPrice?: TemuMoney;
+  basePrice?: TemuMoney;
+};
+
+type GoodsListItem = {
+  goodsId?: number | string;
+  goodsName?: string;
+  specName?: string;
+  thumbUrl?: string;
+  outGoodsSn?: string;
+  currency?: string;
+  price?: TemuMoney;
+  retailPrice?: TemuMoney;
+  listPrice?: TemuMoney;
+  marketPrice?: TemuMoney;
+  skuInfoList?: GoodsSkuInfo[];
+  outSkuSnList?: string[];
 };
 
 type GoodsListResult = {
   total?: number;
-  goodsList?: Array<{
-    goodsId?: number | string;
-    goodsName?: string;
-    outGoodsSn?: string;
-    skuInfoList?: Array<{
-      skuId?: number | string;
-      skuSn?: string;
-      outSkuSn?: string;
-      extCode?: string;
-      barCode?: string;
-      skuBarCode?: string;
-    }>;
-    outSkuSnList?: string[];
-  }>;
+  goodsList?: GoodsListItem[];
 };
+
+function roundMoney(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+/** Decimal selling prices. Integer market prices from Temu are minor units. */
+function parseTemuAmount(
+  value: TemuMoney | null | undefined,
+  options?: { minorUnits?: boolean },
+): number | null {
+  if (value == null || value === "") return null;
+  if (typeof value === "object") {
+    return parseTemuAmount(value.amount ?? null, options);
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    const hasDecimal = /[.,]\d/.test(trimmed);
+    const parsed = Number(trimmed.replace(/,/g, ""));
+    if (!Number.isFinite(parsed)) return null;
+    if (options?.minorUnits && !hasDecimal && Number.isInteger(parsed)) {
+      return roundMoney(parsed / 100);
+    }
+    return roundMoney(parsed);
+  }
+  if (!Number.isFinite(value)) return null;
+  if (options?.minorUnits && Number.isInteger(value)) {
+    return roundMoney(value / 100);
+  }
+  return roundMoney(value);
+}
+
+function currencyOf(value: TemuMoney | null | undefined): string | null {
+  if (!value || typeof value !== "object") return null;
+  const currency = value.currency?.trim().toUpperCase();
+  return currency || null;
+}
+
+function listingPrice(goods: GoodsListItem, sku: GoodsSkuInfo | null): {
+  price: number | null;
+  currency: string | null;
+} {
+  const price =
+    parseTemuAmount(sku?.retailPrice) ??
+    parseTemuAmount(sku?.price) ??
+    parseTemuAmount(sku?.basePrice) ??
+    parseTemuAmount(goods.retailPrice) ??
+    parseTemuAmount(goods.price) ??
+    parseTemuAmount(sku?.listPrice) ??
+    parseTemuAmount(goods.listPrice) ??
+    parseTemuAmount(goods.marketPrice, { minorUnits: true });
+  const currency =
+    currencyOf(sku?.retailPrice) ??
+    currencyOf(sku?.price) ??
+    currencyOf(sku?.basePrice) ??
+    currencyOf(goods.retailPrice) ??
+    currencyOf(goods.price) ??
+    currencyOf(goods.listPrice) ??
+    goods.currency?.trim().toUpperCase() ??
+    null;
+  return { price, currency };
+}
 
 async function queryGoodsPage(
   credentials: TemuCredentials,
@@ -94,10 +183,13 @@ export async function fetchTemuGoodsSkus(
           : String(goods.goodsId);
       const goodsName = goods.goodsName?.trim() || null;
       const outGoodsSn = goods.outGoodsSn?.trim() || null;
+      const specName = goods.specName?.trim() || null;
+      const imageUrl = goods.thumbUrl?.trim() || null;
       const skuInfos = goods.skuInfoList ?? [];
       if (skuInfos.length === 0) {
         if (outGoodsSn && !seen.has(`goods:${outGoodsSn}`)) {
           seen.add(`goods:${outGoodsSn}`);
+          const priced = listingPrice(goods, null);
           skus.push({
             goodsId,
             goodsName,
@@ -105,6 +197,11 @@ export async function fetchTemuGoodsSkus(
             outSkuSn: null,
             outGoodsSn,
             barcode: null,
+            price: priced.price,
+            currency: priced.currency,
+            imageUrl,
+            specName,
+            marketplaceSku: false,
           });
         }
         continue;
@@ -119,6 +216,7 @@ export async function fetchTemuGoodsSkus(
           info.extCode?.trim() ||
           info.skuSn?.trim() ||
           null;
+        const priced = listingPrice(goods, info);
         skus.push({
           goodsId,
           goodsName,
@@ -126,12 +224,18 @@ export async function fetchTemuGoodsSkus(
           outSkuSn,
           outGoodsSn,
           barcode: info.barCode?.trim() || info.skuBarCode?.trim() || null,
+          price: priced.price,
+          currency: priced.currency,
+          imageUrl,
+          specName,
+          marketplaceSku: true,
         });
       }
       for (const extra of goods.outSkuSnList ?? []) {
         const code = extra.trim();
         if (!code || seen.has(`out:${code}`)) continue;
         seen.add(`out:${code}`);
+        const priced = listingPrice(goods, null);
         skus.push({
           goodsId,
           goodsName,
@@ -139,6 +243,11 @@ export async function fetchTemuGoodsSkus(
           outSkuSn: code,
           outGoodsSn,
           barcode: null,
+          price: priced.price,
+          currency: priced.currency,
+          imageUrl,
+          specName,
+          marketplaceSku: false,
         });
       }
     }

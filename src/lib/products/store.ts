@@ -10,7 +10,9 @@ import {
 import { fetchAllShopifyCatalogVariants } from "@/lib/shopify/products-catalog";
 import type { Product } from "@/lib/products/types";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
+import { importTemuListingsIntoCatalog } from "@/lib/temu/import-temu-listings";
 import { linkTemuProductsToCatalog } from "@/lib/temu/link-temu-products";
+export type { ImportTemuListingsResult } from "@/lib/temu/import-temu-listings";
 export type { LinkTemuProductsResult } from "@/lib/temu/link-temu-products";
 
 const DATA_DIR = path.join(process.cwd(), "data");
@@ -22,7 +24,11 @@ async function readProductsFromJson(): Promise<Product[]> {
   try {
     const raw = await fs.readFile(PRODUCTS_FILE, "utf-8");
     const parsed = JSON.parse(raw) as ProductsFile;
-    return parsed.products ?? [];
+    return (parsed.products ?? []).map((product) => ({
+      ...product,
+      temuPrice: product.temuPrice ?? null,
+      temuPriceCurrency: product.temuPriceCurrency ?? null,
+    }));
   } catch {
     return [];
   }
@@ -93,6 +99,10 @@ export async function linkTemuProducts() {
   return linkTemuProductsToCatalog();
 }
 
+export async function importTemuListings() {
+  return importTemuListingsIntoCatalog();
+}
+
 export async function syncProductsFromShopify(): Promise<{
   imported: number;
   updated: number;
@@ -129,12 +139,17 @@ export async function syncProductsFromShopify(): Promise<{
       imageUrl: variant.imageUrl,
       shopifyProductId: variant.shopifyProductId,
       temuSku: previous?.temuSku ?? null,
+      temuPrice: previous?.temuPrice ?? null,
+      temuPriceCurrency: previous?.temuPriceCurrency ?? null,
       updatedAt: now,
       orderLineCount: previous?.orderLineCount ?? 0,
     });
   }
 
-  const removed = products.filter((product) => !shopifySkus.has(product.sku)).length;
+  const removed = products.filter(
+    (product) =>
+      product.shopifyProductId != null && !shopifySkus.has(product.sku),
+  ).length;
   await writeProductsToJson(nextProducts);
 
   return {

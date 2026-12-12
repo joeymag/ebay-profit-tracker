@@ -190,6 +190,8 @@ export type Database = {
           image_url: string | null;
           shopify_product_id: number | null;
           temu_sku: string | null;
+          temu_price: number | null;
+          temu_price_currency: string | null;
           updated_at: string;
         };
         Insert: {
@@ -200,6 +202,8 @@ export type Database = {
           image_url?: string | null;
           shopify_product_id?: number | null;
           temu_sku?: string | null;
+          temu_price?: number | null;
+          temu_price_currency?: string | null;
           updated_at?: string;
         };
         Update: Partial<Database["public"]["Tables"]["products"]["Insert"]>;

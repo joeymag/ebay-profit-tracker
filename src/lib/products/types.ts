@@ -7,6 +7,9 @@ export type Product = {
   imageUrl: string | null;
   shopifyProductId: number | null;
   temuSku: string | null;
+  /** Temu selling price, in major currency units. */
+  temuPrice: number | null;
+  temuPriceCurrency: string | null;
   updatedAt: string;
   /** How many order line items use this SKU. */
   orderLineCount: number;

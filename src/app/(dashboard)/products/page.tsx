@@ -1,6 +1,7 @@
 import { DashboardHeader } from "@/components/layout/dashboard-header";
 import { LineItemImage } from "@/components/orders/line-item-image";
 import { ProductSearchFilterBar } from "@/components/filters/product-search-filter-bar";
+import { ImportTemuListingsButton } from "@/components/products/import-temu-listings-button";
 import { LinkTemuProductsButton } from "@/components/products/link-temu-products-button";
 import { PrintBagLabelButton } from "@/components/products/print-bag-label-button";
 import { ProductCostInput } from "@/components/products/product-cost-input";
@@ -21,6 +22,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { formatMoney } from "@/lib/format";
 import { filterProductsBySearch } from "@/lib/products/search";
 import { getProducts, syncProductsFromShopify } from "@/lib/products/store";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
@@ -50,7 +52,7 @@ export default async function ProductsPage({ searchParams }: ProductsPageProps) 
     <>
       <DashboardHeader
         title="Products"
-        description="Set unit costs for Shopify products — eBay, Amazon, and Temu orders link by SKU / Temu SKU"
+        description="Set unit costs and compare them with Temu listing prices"
       />
       <div className="flex flex-1 flex-col gap-6 p-5 md:p-10">
         {!configured ? (
@@ -67,6 +69,7 @@ export default async function ProductsPage({ searchParams }: ProductsPageProps) 
             <div className="surface-card flex flex-wrap items-center justify-between gap-4 p-5">
               <div className="flex min-w-0 flex-1 flex-wrap items-center gap-4">
                 <SyncProductsButton />
+                <ImportTemuListingsButton />
                 <LinkTemuProductsButton />
                 <ProductSearchFilterBar className="min-w-[16rem] flex-1" />
               </div>
@@ -85,9 +88,9 @@ export default async function ProductsPage({ searchParams }: ProductsPageProps) 
                 <CardTitle>Product catalog</CardTitle>
                 <CardDescription>
                   Synced from your Shopify product catalog. Enter the cost you pay
-                  per unit (ex-VAT). Use &quot;Link Temu products&quot; to map Temu
-                  SKUs so Temu order profit uses the same costs. eBay, Amazon, and
-                  Temu add VAT in profit calculations.
+                  per unit (ex-VAT). Use &quot;Import Temu listings&quot; to pull
+                  Temu products and their selling prices into this list. eBay,
+                  Amazon, and Temu add VAT in profit calculations.
                   {searchQuery ? ` Showing matches for “${searchQuery}”.` : ""}
                 </CardDescription>
               </CardHeader>
@@ -97,10 +100,11 @@ export default async function ProductsPage({ searchParams }: ProductsPageProps) 
                     <TableHeader>
                       <TableRow className="hover:bg-transparent">
                         <TableHead className="w-16 pl-6" />
-                        <TableHead className="w-[32%]">Product</TableHead>
-                        <TableHead className="w-[14%]">SKU</TableHead>
+                        <TableHead className="w-[26%]">Product</TableHead>
+                        <TableHead className="w-[12%]">SKU</TableHead>
                         <TableHead className="w-[12%]">Temu SKU</TableHead>
-                        <TableHead className="w-[16%]">Unit cost</TableHead>
+                        <TableHead className="w-[14%]">Temu price</TableHead>
+                        <TableHead className="w-[14%]">Unit cost</TableHead>
                         <TableHead className="w-[10%] text-right">
                           In orders
                         </TableHead>
@@ -113,7 +117,7 @@ export default async function ProductsPage({ searchParams }: ProductsPageProps) 
                       {products.length === 0 ? (
                         <TableRow>
                           <TableCell
-                            colSpan={7}
+                            colSpan={8}
                             className="h-24 whitespace-normal text-center text-muted-foreground"
                           >
                             Click &quot;Sync from Shopify&quot; to load your
@@ -123,7 +127,7 @@ export default async function ProductsPage({ searchParams }: ProductsPageProps) 
                       ) : filteredProducts.length === 0 ? (
                         <TableRow>
                           <TableCell
-                            colSpan={7}
+                            colSpan={8}
                             className="h-24 whitespace-normal text-center text-muted-foreground"
                           >
                             No products match &quot;{searchQuery}&quot;.
@@ -168,6 +172,33 @@ export default async function ProductsPage({ searchParams }: ProductsPageProps) 
                                 >
                                   {product.temuSku}
                                 </Badge>
+                              ) : (
+                                <span className="text-muted-foreground">—</span>
+                              )}
+                            </TableCell>
+                            <TableCell className="align-top whitespace-normal">
+                              {product.temuPrice != null ? (
+                                <div>
+                                  <p className="tabular-nums font-medium">
+                                    {formatMoney(
+                                      product.temuPrice,
+                                      product.temuPriceCurrency || "GBP",
+                                    )}
+                                  </p>
+                                  {product.unitCost != null ? (
+                                    <p className="text-xs text-muted-foreground">
+                                      {formatMoney(
+                                        product.temuPrice - product.unitCost,
+                                        product.temuPriceCurrency || "GBP",
+                                      )}{" "}
+                                      vs cost
+                                    </p>
+                                  ) : (
+                                    <p className="text-xs text-muted-foreground">
+                                      Add a unit cost to compare
+                                    </p>
+                                  )}
+                                </div>
                               ) : (
                                 <span className="text-muted-foreground">—</span>
                               )}

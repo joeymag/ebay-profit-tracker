@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { recalculateAllOrderProductCosts } from "@/lib/orders/apply-product-costs";
 import {
   getProducts,
+  importTemuListings,
   linkTemuProducts,
   syncProductsFromShopify,
 } from "@/lib/products/store";
@@ -41,6 +42,22 @@ export async function POST(request: Request) {
 
   const body = (await request.json().catch(() => ({}))) as { action?: string };
 
+  if (body.action === "import-temu") {
+    try {
+      const result = await importTemuListings();
+      return NextResponse.json({
+        ...result,
+        message: result.skipped
+          ? result.skipReason || "Temu import skipped."
+          : `Imported ${result.imported} Temu listing${result.imported === 1 ? "" : "s"} and updated ${result.updated} product price${result.updated === 1 ? "" : "s"}. ${result.withPrice} had a Temu price.`,
+      });
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Failed to import Temu listings";
+      return NextResponse.json({ ok: false, error: message }, { status: 500 });
+    }
+  }
+
   if (body.action === "link-temu") {
     try {
       const result = await linkTemuProducts();
@@ -69,7 +86,7 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         ok: false,
-        error: 'Use action "sync-from-shopify" or "link-temu".',
+        error: 'Use action "sync-from-shopify", "link-temu", or "import-temu".',
       },
       { status: 400 },
     );
