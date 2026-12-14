@@ -10,12 +10,26 @@ import {
   extractXmlTag,
 } from "@/lib/ebay/trading-client";
 import { EbayApiError } from "@/lib/ebay/errors";
+import { createSupabaseAdmin } from "@/lib/supabase/client";
+import { isSupabaseConfigured } from "@/lib/supabase/config";
 
 export type MarketplaceQuantityResult = {
   channel: "eBay" | "Amazon";
   updated: boolean;
   skipped: boolean;
   message: string;
+};
+
+type EbayListingLookup = {
+  listingId: string | null;
+  offerId: string | null;
+};
+
+type InventoryBulkResponse = {
+  responses?: Array<{
+    statusCode?: number;
+    errors?: Array<{ message?: string; errorId?: number }>;
+  }>;
 };
 
 function errorText(error: unknown): string {
@@ -32,31 +46,87 @@ function errorText(error: unknown): string {
   return "Could not update listing quantity.";
 }
 
+async function lookupEbayListingBySku(sku: string): Promise<EbayListingLookup> {
+  if (!isSupabaseConfigured()) {
+    return { listingId: null, offerId: null };
+  }
+
+  try {
+    const supabase = createSupabaseAdmin();
+    const { data } = await supabase
+      .from("ebay_live_listings")
+      .select("listing_id, offer_id")
+      .eq("sku", sku)
+      .order("synced_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    return {
+      listingId: data?.listing_id?.trim() || null,
+      offerId: data?.offer_id?.trim() || null,
+    };
+  } catch {
+    return { listingId: null, offerId: null };
+  }
+}
+
+async function rememberEbayListingQuantity(sku: string, quantity: number) {
+  if (!isSupabaseConfigured()) return;
+  try {
+    const supabase = createSupabaseAdmin();
+    await supabase
+      .from("ebay_live_listings")
+      .update({ quantity })
+      .eq("sku", sku);
+  } catch {
+    // Best-effort local cache only.
+  }
+}
+
 async function pushEbayInventoryQuantity(
   sku: string,
   quantity: number,
 ): Promise<boolean> {
-  const data = await ebayInventoryFetch<{
-    responses?: Array<{ statusCode?: number }>;
-  }>("/bulk_update_price_quantity", {
-    method: "POST",
-    body: JSON.stringify({
-      requests: [
-        {
-          sku,
-          shipToLocationAvailability: { quantity },
-        },
-      ],
-    }),
-  });
-  const status = data.responses?.[0]?.statusCode ?? 200;
-  return status >= 200 && status < 300;
+  const data = await ebayInventoryFetch<InventoryBulkResponse>(
+    "/bulk_update_price_quantity",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        requests: [
+          {
+            sku,
+            shipToLocationAvailability: { quantity },
+          },
+        ],
+      }),
+    },
+  );
+
+  const response = data.responses?.[0];
+  if (!response) {
+    return false;
+  }
+  const status = response.statusCode ?? 0;
+  if (status < 200 || status >= 300) {
+    const detail = response.errors?.[0]?.message?.trim();
+    throw new Error(detail || `eBay Inventory API returned ${status}.`);
+  }
+  if (response.errors?.length) {
+    throw new Error(
+      response.errors[0]?.message?.trim() || "eBay Inventory API returned errors.",
+    );
+  }
+  return true;
 }
 
-async function pushEbayTradingQuantity(
+async function resolveEbayItemId(
   sku: string,
-  quantity: number,
-): Promise<void> {
+  knownListingId: string | null,
+): Promise<string> {
+  if (knownListingId) {
+    return knownListingId;
+  }
+
   const xml = await ebayTradingCall(
     "GetItem",
     `<SKU>${escapeXml(sku)}</SKU>
@@ -68,7 +138,18 @@ async function pushEbayTradingQuantity(
   if (!itemId) {
     throw new Error(`No eBay listing found for SKU ${sku}.`);
   }
+  return itemId;
+}
 
+async function pushEbayTradingQuantity(
+  sku: string,
+  quantity: number,
+  knownListingId: string | null,
+): Promise<void> {
+  const itemId = await resolveEbayItemId(sku, knownListingId);
+
+  // Prefer ItemID for single-SKU Trading listings. Include SKU as well so
+  // variation listings still match when the same ItemID hosts several SKUs.
   await ebayTradingCall(
     "ReviseInventoryStatus",
     `<InventoryStatus>
@@ -92,34 +173,46 @@ async function pushEbayQuantity(
     };
   }
 
+  const listing = await lookupEbayListingBySku(sku);
+  const tradingListing = Boolean(listing.listingId && !listing.offerId);
+
   let inventoryUpdated = false;
   let inventoryError = "";
-  try {
-    inventoryUpdated = await pushEbayInventoryQuantity(sku, quantity);
-  } catch (error) {
-    inventoryError = errorText(error);
+  // Inventory API only applies to listings managed through Inventory/Offers.
+  // Classic Trading listings (no offer_id) must be revised via Trading API.
+  if (!tradingListing) {
+    try {
+      inventoryUpdated = await pushEbayInventoryQuantity(sku, quantity);
+    } catch (error) {
+      inventoryError = errorText(error);
+    }
   }
 
   let tradingUpdated = false;
   let tradingError = "";
   try {
-    await pushEbayTradingQuantity(sku, quantity);
+    await pushEbayTradingQuantity(sku, quantity, listing.listingId);
     tradingUpdated = true;
   } catch (error) {
     tradingError = errorText(error);
   }
 
-  if (inventoryUpdated || tradingUpdated) {
+  if (tradingUpdated || (!tradingListing && inventoryUpdated)) {
+    await rememberEbayListingQuantity(sku, quantity);
     return {
       channel: "eBay",
       updated: true,
       skipped: false,
-      message: "eBay listing quantity updated.",
+      message: tradingUpdated
+        ? listing.listingId
+          ? `eBay listing ${listing.listingId} quantity updated.`
+          : "eBay listing quantity updated."
+        : "eBay Inventory quantity updated.",
     };
   }
 
   const missing = /not found|invalid sku|does not exist|no eBay listing|404/i.test(
-    tradingError,
+    `${tradingError} ${inventoryError}`,
   );
   return {
     channel: "eBay",
