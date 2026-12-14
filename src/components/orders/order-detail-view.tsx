@@ -56,6 +56,11 @@ import {
 import { isOrderCancelled } from "@/lib/orders/order-status";
 import { formatShippingAddressLines, getShippingPhone, phoneTelHref } from "@/lib/orders/shipping-address";
 import type { StoredOrder } from "@/lib/orders/types";
+import {
+  formatMarkupPercent,
+  getOrderMarkup,
+  TARGET_MARKUP_RATE,
+} from "@/lib/products/markup";
 import { cn } from "@/lib/utils";
 
 type OrderDetailViewProps = {
@@ -132,6 +137,8 @@ export function OrderDetailView({
   const productCostBreakdown = getProductCostBreakdown(order);
   const costsIncomplete = isOrderCostsIncomplete(order);
   const missingCosts = getMissingOrderCosts(order);
+  const markup = getOrderMarkup(order);
+  const targetPercent = Math.round(TARGET_MARKUP_RATE * 100);
 
   return (
     <div className="flex flex-1 flex-col gap-6 p-5 md:p-10">
@@ -172,6 +179,31 @@ export function OrderDetailView({
               : missingCosts.some((item) => item.includes("eBay fees"))
                 ? " Product cost and postage are saved — sync eBay fees in Settings to clear this order."
                 : null}
+          </p>
+        </div>
+      ) : null}
+
+      {markup.tracked && markup.status === "below" ? (
+        <div className="rounded-lg border border-red-600/50 bg-red-600/20 p-4 text-sm">
+          <p className="font-semibold text-red-800 dark:text-red-300">
+            Below {targetPercent}% markup
+            {markup.rate != null ? ` · ${formatMarkupPercent(markup.rate)}` : ""}
+          </p>
+          <p className="mt-1 text-muted-foreground">
+            Product markup is under the {targetPercent}% target (revenue vs
+            product cost).
+          </p>
+        </div>
+      ) : null}
+
+      {markup.tracked && markup.status === "above" ? (
+        <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 p-4 text-sm">
+          <p className="font-semibold text-emerald-800 dark:text-emerald-300">
+            Above {targetPercent}% markup
+            {markup.rate != null ? ` · ${formatMarkupPercent(markup.rate)}` : ""}
+          </p>
+          <p className="mt-1 text-muted-foreground">
+            Product markup meets the {targetPercent}% target on this order.
           </p>
         </div>
       ) : null}

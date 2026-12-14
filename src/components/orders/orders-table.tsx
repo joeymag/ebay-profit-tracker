@@ -38,6 +38,10 @@ import {
   getCustomerKey,
 } from "@/lib/orders/customers";
 import type { StoredOrder } from "@/lib/orders/types";
+import {
+  formatMarkupPercent,
+  getOrderMarkup,
+} from "@/lib/products/markup";
 import { cn } from "@/lib/utils";
 
 type OrdersTableProps = {
@@ -141,6 +145,9 @@ export function OrdersTable({
             const isSelected = selectedIds?.has(order.shopifyId) ?? false;
             const productDisplay = getOrderProductDisplay(order, productFilter);
             const customerKey = getCustomerKey(order);
+            const markup = getOrderMarkup(order);
+            const markupBelow = markup.tracked && markup.status === "below";
+            const markupAbove = markup.tracked && markup.status === "above";
 
             return (
               <TableRow
@@ -150,21 +157,35 @@ export function OrdersTable({
                 title={
                   missingCosts.length
                     ? `Missing: ${missingCosts.join(", ")}`
-                    : undefined
+                    : markup.tracked && markup.rate != null
+                      ? `Product markup ${formatMarkupPercent(markup.rate)} (target 40%)`
+                      : undefined
                 }
                 className={cn(
                   "transition-colors",
                   bulkMode ? "" : "cursor-pointer",
                   isSelected && "bg-violet-500/10",
-                  costsIncomplete && !isSelected
-                    ? "border-red-500/30 bg-red-500/10 hover:bg-red-500/15"
-                    : cn(
-                        !isSelected && (bulkMode ? "hover:bg-muted/40" : "hover:bg-primary/5"),
-                        !isSelected &&
-                          (i % 2 === 0
-                            ? "border-border/40 bg-muted/20"
-                            : "border-border/40"),
-                      ),
+                  !isSelected &&
+                    markupBelow &&
+                    "border-red-600/50 bg-red-600/20 hover:bg-red-600/25",
+                  !isSelected &&
+                    markupAbove &&
+                    "border-emerald-500/40 bg-emerald-500/15 hover:bg-emerald-500/20",
+                  !isSelected &&
+                    !markupBelow &&
+                    !markupAbove &&
+                    costsIncomplete &&
+                    "border-red-500/30 bg-red-500/10 hover:bg-red-500/15",
+                  !isSelected &&
+                    !markupBelow &&
+                    !markupAbove &&
+                    !costsIncomplete &&
+                    cn(
+                      bulkMode ? "hover:bg-muted/40" : "hover:bg-primary/5",
+                      i % 2 === 0
+                        ? "border-border/40 bg-muted/20"
+                        : "border-border/40",
+                    ),
                 )}
                 onClick={
                   bulkMode
@@ -204,24 +225,46 @@ export function OrdersTable({
                     !bulkMode && "pl-6",
                   )}
                 >
-                  {bulkMode ? (
-                    <button
-                      type="button"
-                      className="text-left hover:underline"
-                      onClick={() => router.push(orderHref(order.shopifyId))}
-                    >
-                      {order.orderNumber}
-                    </button>
-                  ) : (
-                    <div className="space-y-0.5">
+                  <div className="space-y-1">
+                    {bulkMode ? (
+                      <button
+                        type="button"
+                        className="text-left hover:underline"
+                        onClick={() => router.push(orderHref(order.shopifyId))}
+                      >
+                        {order.orderNumber}
+                      </button>
+                    ) : (
                       <span>{order.orderNumber}</span>
-                      {missingCosts.length ? (
-                        <span className="block text-xs font-normal text-destructive">
-                          Missing: {missingCosts.join(", ")}
-                        </span>
-                      ) : null}
-                    </div>
-                  )}
+                    )}
+                    {markupBelow ? (
+                      <Badge
+                        variant="outline"
+                        className="w-fit border-red-600/50 bg-red-600 px-2 py-0 text-xs font-semibold text-white"
+                      >
+                        Below 40%
+                        {markup.rate != null
+                          ? ` · ${formatMarkupPercent(markup.rate)}`
+                          : ""}
+                      </Badge>
+                    ) : null}
+                    {markupAbove ? (
+                      <Badge
+                        variant="outline"
+                        className="w-fit border-emerald-600/40 bg-emerald-600/15 px-2 py-0 text-xs font-semibold text-emerald-800 dark:text-emerald-300"
+                      >
+                        40%+
+                        {markup.rate != null
+                          ? ` · ${formatMarkupPercent(markup.rate)}`
+                          : ""}
+                      </Badge>
+                    ) : null}
+                    {missingCosts.length ? (
+                      <span className="block text-xs font-normal text-destructive">
+                        Missing: {missingCosts.join(", ")}
+                      </span>
+                    ) : null}
+                  </div>
                 </TableCell>
                 <TableCell className="min-w-0 max-w-[18rem] whitespace-normal align-top">
                   {productDisplay.primary ? (

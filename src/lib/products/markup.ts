@@ -1,3 +1,6 @@
+import { getSalesChannel } from "@/lib/orders/channel";
+import type { StoredOrder } from "@/lib/orders/types";
+
 /** Minimum sell-over-cost markup target (40%). */
 export const TARGET_MARKUP_RATE = 0.4;
 
@@ -96,4 +99,29 @@ export function summarizeProductMarkup(
     aboveCount,
     pricedCount: priced.length,
   };
+}
+
+/** Channels where we track the 40% product-cost markup on orders. */
+export function orderTracksMarkupTarget(
+  tags: string | null | undefined,
+): boolean {
+  const channel = getSalesChannel(tags);
+  return channel === "eBay" || channel === "Temu" || channel === "Amazon";
+}
+
+/**
+ * Order markup on product cost: (revenue − product cost) ÷ product cost.
+ * Uses the stored ex-VAT product cost, same basis as the Products screen.
+ */
+export function getOrderMarkup(order: Pick<StoredOrder, "revenue" | "productCost" | "tags">): {
+  rate: number | null;
+  status: MarkupStatus;
+  tracked: boolean;
+} {
+  const tracked = orderTracksMarkupTarget(order.tags);
+  if (!tracked) {
+    return { rate: null, status: "incomplete", tracked: false };
+  }
+  const rate = markupRate(order.revenue, order.productCost);
+  return { rate, status: markupStatus(rate), tracked: true };
 }
