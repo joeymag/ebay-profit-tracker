@@ -47,16 +47,29 @@ export async function applyProductCostsToOrder(
   return withComputedFinancials(applyCatalogToOrder(order, catalog, postage));
 }
 
-/** Persist recalculated product_cost / cost / profit for all orders (Supabase only). */
-export async function recalculateAllOrderProductCosts(): Promise<number> {
+export type RecalculateOrderCostsOptions = {
+  /** Only orders created on/after this many days ago (e.g. 30). */
+  sinceDays?: number;
+};
+
+/** Persist recalculated product_cost / cost / profit for orders (Supabase only). */
+export async function recalculateAllOrderProductCosts(
+  options?: RecalculateOrderCostsOptions,
+): Promise<number> {
   if (!isSupabaseConfigured()) {
     return 0;
   }
 
   const supabase = createSupabaseAdmin();
-  const { data: orders, error: ordersError } = await supabase
-    .from("orders")
-    .select("shopify_id");
+  let ordersQuery = supabase.from("orders").select("shopify_id");
+  if (options?.sinceDays != null && options.sinceDays > 0) {
+    const since = new Date(
+      Date.now() - options.sinceDays * 24 * 60 * 60 * 1000,
+    ).toISOString();
+    ordersQuery = ordersQuery.gte("created_at", since);
+  }
+
+  const { data: orders, error: ordersError } = await ordersQuery;
 
   if (ordersError) {
     throw new Error(ordersError.message);
@@ -70,13 +83,19 @@ export async function recalculateAllOrderProductCosts(): Promise<number> {
   const shopifyIdSet = new Set(shopifyIds);
   const allLineItems = await fetchAllLineItemsFromSupabase();
 
-  const { data: orderRows, error: fullError } = await supabase
-    .from("orders")
-    .select("*")
-    .in("shopify_id", shopifyIds);
-
-  if (fullError) {
-    throw new Error(fullError.message);
+  const loadedOrderRows: import("@/lib/supabase/database.types").Database["public"]["Tables"]["orders"]["Row"][] =
+    [];
+  const IN_CHUNK = 200;
+  for (let i = 0; i < shopifyIds.length; i += IN_CHUNK) {
+    const chunk = shopifyIds.slice(i, i + IN_CHUNK);
+    const { data, error: fullError } = await supabase
+      .from("orders")
+      .select("*")
+      .in("shopify_id", chunk);
+    if (fullError) {
+      throw new Error(fullError.message);
+    }
+    loadedOrderRows.push(...(data ?? []));
   }
 
   const itemsByOrder = new Map<number, typeof allLineItems>();
@@ -100,7 +119,7 @@ export async function recalculateAllOrderProductCosts(): Promise<number> {
     profit: number | null;
   }[] = [];
 
-  for (const row of orderRows ?? []) {
+  for (const row of loadedOrderRows) {
     const items = itemsByOrder.get(row.shopify_id) ?? [];
     const productCost = applyCatalogToOrder(
       {
@@ -192,7 +211,7 @@ export async function recalculateAllOrderProductCosts(): Promise<number> {
   for (let i = 0; i < updates.length; i += 100) {
     const batch = updates.slice(i, i + 100);
     for (const row of batch) {
-      const source = orderRows?.find((o) => o.shopify_id === row.shopify_id);
+      const source = loadedOrderRows.find((o) => o.shopify_id === row.shopify_id);
       const updatePayload: {
         product_cost?: number | null;
         shipping_label_cost?: number | null;

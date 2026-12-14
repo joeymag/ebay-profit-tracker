@@ -58,6 +58,25 @@ export async function POST(request: Request) {
     }
   }
 
+  if (body.action === "backfill-markup-30d") {
+    try {
+      const ordersUpdated = await recalculateAllOrderProductCosts({
+        sinceDays: 30,
+      });
+      return NextResponse.json({
+        ok: true,
+        ordersUpdated,
+        message: `Applied catalog costs to ${ordersUpdated.toLocaleString("en-GB")} order${ordersUpdated === 1 ? "" : "s"} from the last 30 days. Open Sold below 40% (30d) to reprice.`,
+      });
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Failed to backfill the last 30 days";
+      return NextResponse.json({ ok: false, error: message }, { status: 500 });
+    }
+  }
+
   if (body.action === "link-temu") {
     try {
       const result = await linkTemuProducts();
@@ -86,7 +105,8 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         ok: false,
-        error: 'Use action "sync-from-shopify", "link-temu", or "import-temu".',
+        error:
+          'Use action "sync-from-shopify", "link-temu", "import-temu", or "backfill-markup-30d".',
       },
       { status: 400 },
     );

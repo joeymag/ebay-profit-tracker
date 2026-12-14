@@ -1,6 +1,7 @@
 import { DashboardHeader } from "@/components/layout/dashboard-header";
 import { LineItemImage } from "@/components/orders/line-item-image";
 import { ProductSearchFilterBar } from "@/components/filters/product-search-filter-bar";
+import { BackfillMarkupCostsButton } from "@/components/products/backfill-markup-costs-button";
 import { ImportTemuListingsButton } from "@/components/products/import-temu-listings-button";
 import { LinkTemuProductsButton } from "@/components/products/link-temu-products-button";
 import {
@@ -11,6 +12,7 @@ import { MarkupStatusCell } from "@/components/products/markup-status-cell";
 import { PrintBagLabelButton } from "@/components/products/print-bag-label-button";
 import { ProductCostInput } from "@/components/products/product-cost-input";
 import { SyncProductsButton } from "@/components/products/sync-products-button";
+import { getSkusSoldBelowMarkupTarget } from "@/lib/orders/recent-order-markup";
 import { Badge } from "@/components/ui/badge";
 import {
   Card,
@@ -50,7 +52,12 @@ type ProductWithMarkup = Product & {
 };
 
 function parseMarkupFilter(value: string | undefined): MarkupFilter {
-  if (value === "below" || value === "above" || value === "incomplete") {
+  if (
+    value === "below" ||
+    value === "above" ||
+    value === "incomplete" ||
+    value === "sold-below"
+  ) {
     return value;
   }
   return "all";
@@ -105,11 +112,18 @@ export default async function ProductsPage({ searchParams }: ProductsPageProps) 
   const channelPrices = configured
     ? await getChannelSellPricesBySku()
     : { ebayBySku: new Map(), amazonBySku: new Map() };
+  const soldBelowSkus = configured
+    ? await getSkusSoldBelowMarkupTarget(30)
+    : new Set<string>();
   const withMarkup = enrichWithMarkup(products, channelPrices);
   const searched = filterProductsBySearch(withMarkup, searchQuery);
 
+  const isSoldBelow = (product: ProductWithMarkup) =>
+    soldBelowSkus.has(product.sku.trim().toLowerCase());
+
   const counts = {
     all: searched.length,
+    "sold-below": searched.filter(isSoldBelow).length,
     below: searched.filter((product) => product.markup.status === "below").length,
     above: searched.filter((product) => product.markup.status === "above").length,
     incomplete: searched.filter((product) => product.markup.status === "incomplete")
@@ -119,7 +133,9 @@ export default async function ProductsPage({ searchParams }: ProductsPageProps) 
   const filteredProducts =
     markupFilter === "all"
       ? searched
-      : searched.filter((product) => product.markup.status === markupFilter);
+      : markupFilter === "sold-below"
+        ? searched.filter(isSoldBelow)
+        : searched.filter((product) => product.markup.status === markupFilter);
 
   const withCost = products.filter((p) => p.unitCost != null).length;
   const missingCost = products.length - withCost;
@@ -149,6 +165,7 @@ export default async function ProductsPage({ searchParams }: ProductsPageProps) 
                   <SyncProductsButton />
                   <ImportTemuListingsButton />
                   <LinkTemuProductsButton />
+                  <BackfillMarkupCostsButton />
                   <ProductSearchFilterBar className="min-w-[16rem] flex-1" />
                 </div>
                 <p className="text-base text-muted-foreground">
@@ -167,8 +184,13 @@ export default async function ProductsPage({ searchParams }: ProductsPageProps) 
               />
               <p className="text-sm text-muted-foreground">
                 Markup = (sell price − unit cost) ÷ unit cost. Target is{" "}
-                {targetPercent}%. Uses synced eBay / Amazon listing prices and
-                imported Temu prices.
+                {targetPercent}%. Listing filters use synced eBay / Amazon /
+                Temu prices. &quot;Sold below 40% (30d)&quot; uses actual order
+                line sell vs catalog cost over the last 30 days — run{" "}
+                <span className="font-medium text-foreground">
+                  Fill costs · last 30 days
+                </span>{" "}
+                first so Orders also show green/red for that window.
               </p>
             </div>
 
@@ -222,7 +244,9 @@ export default async function ProductsPage({ searchParams }: ProductsPageProps) 
                           >
                             {markupFilter === "all"
                               ? `No products match “${searchQuery}”.`
-                              : "No products in this markup filter."}
+                              : markupFilter === "sold-below"
+                                ? "No products sold below 40% in the last 30 days (or costs are missing — run Fill costs · last 30 days)."
+                                : "No products in this markup filter."}
                           </TableCell>
                         </TableRow>
                       ) : (

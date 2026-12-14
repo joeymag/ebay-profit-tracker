@@ -1,9 +1,9 @@
 import type { Product } from "@/lib/products/types";
 
-export function filterProductsBySearch(
-  products: Product[],
+export function filterProductsBySearch<T extends Product>(
+  products: T[],
   query: string,
-): Product[] {
+): T[] {
   const needle = query.trim().toLowerCase();
   if (!needle) {
     return products;

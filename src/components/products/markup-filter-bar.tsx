@@ -2,12 +2,18 @@ import Link from "next/link";
 
 import { cn } from "@/lib/utils";
 
-export type MarkupFilter = "all" | "below" | "above" | "incomplete";
+export type MarkupFilter =
+  | "all"
+  | "below"
+  | "above"
+  | "incomplete"
+  | "sold-below";
 
 const FILTERS: Array<{ id: MarkupFilter; label: string }> = [
   { id: "all", label: "All" },
-  { id: "below", label: "Below 40%" },
-  { id: "above", label: "Above 40%" },
+  { id: "sold-below", label: "Sold below 40% (30d)" },
+  { id: "below", label: "Listing below 40%" },
+  { id: "above", label: "Listing above 40%" },
   { id: "incomplete", label: "Need cost/price" },
 ];
 
