@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "fs";
-import { dirname, join } from "path";
+import { join } from "path";
 
 import { fetchAmazonListings } from "@/lib/amazon/listings";
 import { listStoredAmazonListings } from "@/lib/amazon/listings-store";
@@ -72,13 +72,35 @@ export type LoadBuyBoxSeedsOptions = {
   includeFailed?: boolean;
 };
 
-function scriptsDir(): string {
-  return join(process.cwd(), "scripts");
-}
-
 /** Durable local directory for watch output (preferred over /tmp). */
 function dataBuyBoxDir(): string {
   return join(process.cwd(), "data", "amazon-buybox");
+}
+
+function dataBuyBoxFile(name: string): string {
+  return join(process.cwd(), "data", "amazon-buybox", name);
+}
+
+/** Known seed files only — never readdir(scripts) (Turbopack would trace the whole tree). */
+function knownScriptSeedFiles(): string[] {
+  return [
+    join(process.cwd(), "scripts", "debug-amazon-buybox-check.latest.json"),
+    join(process.cwd(), "scripts", "debug-post-10p-buybox-check.out.json"),
+    join(process.cwd(), "scripts", "amazon-buybox-watch-seed.json"),
+  ];
+}
+
+function listDataBuyBoxSweepFiles(): string[] {
+  const dir = dataBuyBoxDir();
+  const files: string[] = [];
+  if (!existsSync(dir)) return files;
+  for (const name of readdirSync(dir)) {
+    if (/^debug-amazon-buybox-check-.+\.out\.json$/i.test(name)) {
+      files.push(dataBuyBoxFile(name));
+    }
+  }
+  files.push(dataBuyBoxFile("debug-amazon-buybox-check.latest.json"));
+  return files;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -225,28 +247,12 @@ export async function loadBuyBoxMonitorSeeds(
   }
 
   // --- Enrich / fall back from prior watch + JSON seeds ---
-  const dataDir = dataBuyBoxDir();
-  const scripts = scriptsDir();
-  const fileCandidates: string[] = [];
-
-  if (existsSync(dataDir)) {
-    for (const name of readdirSync(dataDir)) {
-      if (/^debug-amazon-buybox-check-.+\.out\.json$/i.test(name)) {
-        fileCandidates.push(join(dataDir, name));
-      }
-    }
-    fileCandidates.push(join(dataDir, "debug-amazon-buybox-check.latest.json"));
-  }
-  if (existsSync(scripts)) {
-    for (const name of readdirSync(scripts)) {
-      if (/^debug-amazon-buybox-check-.+\.out\.json$/i.test(name)) {
-        fileCandidates.push(join(scripts, name));
-      }
-    }
-    fileCandidates.push(join(scripts, "debug-amazon-buybox-check.latest.json"));
-    fileCandidates.push(join(scripts, "debug-post-10p-buybox-check.out.json"));
-    fileCandidates.push(join(scripts, "amazon-buybox-watch-seed.json"));
-  }
+  // Keep filesystem reads under data/amazon-buybox (or named scripts files).
+  // Do not readdir(scripts): Turbopack traces the whole project.
+  const fileCandidates = [
+    ...listDataBuyBoxSweepFiles(),
+    ...knownScriptSeedFiles(),
+  ];
 
   let bestSweep: { path: string; seeds: BuyBoxMonitorSeedRow[]; pulledAt: number } | null =
     null;
@@ -312,21 +318,10 @@ export function loadBuyBoxWatchSeeds(options?: LoadBuyBoxSeedsOptions): {
   sourceFile: string | null;
 } {
   const includeFailed = options?.includeFailed !== false;
-  const dir = scriptsDir();
-  const dataDir = dataBuyBoxDir();
-  const candidates: string[] = [];
-
-  for (const base of [dataDir, dir]) {
-    if (!existsSync(base)) continue;
-    for (const name of readdirSync(base)) {
-      if (/^debug-amazon-buybox-check-.+\.out\.json$/i.test(name)) {
-        candidates.push(join(base, name));
-      }
-    }
-    candidates.push(join(base, "debug-amazon-buybox-check.latest.json"));
-  }
-  candidates.push(join(dir, "debug-post-10p-buybox-check.out.json"));
-  candidates.push(join(dir, "amazon-buybox-watch-seed.json"));
+  const candidates = [
+    ...listDataBuyBoxSweepFiles(),
+    ...knownScriptSeedFiles(),
+  ];
 
   let best: { path: string; seeds: BuyBoxMonitorSeedRow[]; pulledAt: number } | null =
     null;
@@ -355,28 +350,23 @@ function writeOutputFiles(payload: BuyBoxMonitorPayload): string | null {
   };
   const body = JSON.stringify(forDisk, null, 2);
 
-  // Prefer durable project data dir, then scripts/. Avoid /tmp as primary.
-  const locations = [
-    join(dataBuyBoxDir(), fileName),
-    join(scriptsDir(), fileName),
-  ];
-
-  for (const filePath of locations) {
+  // Prefer durable project data dir. Avoid /tmp and scripts/ (scripts readdir
+  // causes Turbopack to bundle the whole tree into the serverless trace).
+  const filePath = dataBuyBoxFile(fileName);
+  try {
+    const dir = dataBuyBoxDir();
+    if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+    writeFileSync(filePath, body);
     try {
-      const dir = dirname(filePath);
-      if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-      writeFileSync(filePath, body);
-      try {
-        writeFileSync(join(dir, "debug-amazon-buybox-check.latest.json"), body);
-      } catch {
-        // Pointer is best-effort.
-      }
-      return filePath;
+      writeFileSync(dataBuyBoxFile("debug-amazon-buybox-check.latest.json"), body);
     } catch {
-      // Try next location (Vercel project dirs are often read-only).
+      // Pointer is best-effort.
     }
+    return filePath;
+  } catch {
+    // Vercel project dirs are often read-only; Supabase holds the durable copy.
+    return null;
   }
-  return null;
 }
 
 function rowFromOffers(
