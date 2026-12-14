@@ -3,6 +3,11 @@ import { LineItemImage } from "@/components/orders/line-item-image";
 import { ProductSearchFilterBar } from "@/components/filters/product-search-filter-bar";
 import { ImportTemuListingsButton } from "@/components/products/import-temu-listings-button";
 import { LinkTemuProductsButton } from "@/components/products/link-temu-products-button";
+import {
+  MarkupFilterBar,
+  type MarkupFilter,
+} from "@/components/products/markup-filter-bar";
+import { MarkupStatusCell } from "@/components/products/markup-status-cell";
 import { PrintBagLabelButton } from "@/components/products/print-bag-label-button";
 import { ProductCostInput } from "@/components/products/product-cost-input";
 import { SyncProductsButton } from "@/components/products/sync-products-button";
@@ -22,20 +27,73 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { formatMoney } from "@/lib/format";
+import { getChannelSellPricesBySku } from "@/lib/products/channel-prices";
+import {
+  buildChannelMarkup,
+  summarizeProductMarkup,
+  TARGET_MARKUP_RATE,
+  type ProductMarkupSummary,
+} from "@/lib/products/markup";
 import { filterProductsBySearch } from "@/lib/products/search";
 import { getProducts, syncProductsFromShopify } from "@/lib/products/store";
+import type { Product } from "@/lib/products/types";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 
 export const dynamic = "force-dynamic";
 
 type ProductsPageProps = {
-  searchParams: Promise<{ q?: string }>;
+  searchParams: Promise<{ q?: string; markup?: string }>;
 };
+
+type ProductWithMarkup = Product & {
+  markup: ProductMarkupSummary;
+};
+
+function parseMarkupFilter(value: string | undefined): MarkupFilter {
+  if (value === "below" || value === "above" || value === "incomplete") {
+    return value;
+  }
+  return "all";
+}
+
+function enrichWithMarkup(
+  products: Product[],
+  prices: Awaited<ReturnType<typeof getChannelSellPricesBySku>>,
+): ProductWithMarkup[] {
+  return products.map((product) => {
+    const key = product.sku.trim().toLowerCase();
+    const channels = [
+      buildChannelMarkup({
+        channel: "eBay",
+        sellPrice: prices.ebayBySku.get(key) ?? null,
+        currency: "GBP",
+        unitCost: product.unitCost,
+      }),
+      buildChannelMarkup({
+        channel: "Amazon",
+        sellPrice: prices.amazonBySku.get(key) ?? null,
+        currency: "GBP",
+        unitCost: product.unitCost,
+      }),
+      buildChannelMarkup({
+        channel: "Temu",
+        sellPrice: product.temuPrice,
+        currency: product.temuPriceCurrency || "GBP",
+        unitCost: product.unitCost,
+      }),
+    ];
+
+    return {
+      ...product,
+      markup: summarizeProductMarkup(channels),
+    };
+  });
+}
 
 export default async function ProductsPage({ searchParams }: ProductsPageProps) {
   const params = await searchParams;
   const searchQuery = params.q?.trim() ?? "";
+  const markupFilter = parseMarkupFilter(params.markup);
   const configured = isSupabaseConfigured();
   let products = configured ? await getProducts() : [];
 
@@ -44,15 +102,34 @@ export default async function ProductsPage({ searchParams }: ProductsPageProps) 
     products = await getProducts();
   }
 
-  const filteredProducts = filterProductsBySearch(products, searchQuery);
+  const channelPrices = configured
+    ? await getChannelSellPricesBySku()
+    : { ebayBySku: new Map(), amazonBySku: new Map() };
+  const withMarkup = enrichWithMarkup(products, channelPrices);
+  const searched = filterProductsBySearch(withMarkup, searchQuery);
+
+  const counts = {
+    all: searched.length,
+    below: searched.filter((product) => product.markup.status === "below").length,
+    above: searched.filter((product) => product.markup.status === "above").length,
+    incomplete: searched.filter((product) => product.markup.status === "incomplete")
+      .length,
+  };
+
+  const filteredProducts =
+    markupFilter === "all"
+      ? searched
+      : searched.filter((product) => product.markup.status === markupFilter);
+
   const withCost = products.filter((p) => p.unitCost != null).length;
   const missingCost = products.length - withCost;
+  const targetPercent = Math.round(TARGET_MARKUP_RATE * 100);
 
   return (
     <>
       <DashboardHeader
         title="Products"
-        description="Set unit costs and compare them with Temu listing prices"
+        description={`Unit costs vs sell prices — target ${targetPercent}% markup on cost`}
       />
       <div className="flex flex-1 flex-col gap-6 p-5 md:p-10">
         {!configured ? (
@@ -66,20 +143,32 @@ export default async function ProductsPage({ searchParams }: ProductsPageProps) 
           </Card>
         ) : (
           <>
-            <div className="surface-card flex flex-wrap items-center justify-between gap-4 p-5">
-              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-4">
-                <SyncProductsButton />
-                <ImportTemuListingsButton />
-                <LinkTemuProductsButton />
-                <ProductSearchFilterBar className="min-w-[16rem] flex-1" />
+            <div className="surface-card flex flex-col gap-4 p-5">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-4">
+                  <SyncProductsButton />
+                  <ImportTemuListingsButton />
+                  <LinkTemuProductsButton />
+                  <ProductSearchFilterBar className="min-w-[16rem] flex-1" />
+                </div>
+                <p className="text-base text-muted-foreground">
+                  {searchQuery
+                    ? `${filteredProducts.length} of ${products.length} matching`
+                    : `${products.length} products`}
+                  {" · "}
+                  {withCost} with cost set
+                  {missingCost > 0 ? ` · ${missingCost} need cost` : ""}
+                </p>
               </div>
-              <p className="text-base text-muted-foreground">
-                {searchQuery
-                  ? `${filteredProducts.length} of ${products.length} matching`
-                  : `${products.length} products`}
-                {" · "}
-                {withCost} with cost set
-                {missingCost > 0 ? ` · ${missingCost} need cost` : ""}
+              <MarkupFilterBar
+                active={markupFilter}
+                query={searchQuery}
+                counts={counts}
+              />
+              <p className="text-sm text-muted-foreground">
+                Markup = (sell price − unit cost) ÷ unit cost. Target is{" "}
+                {targetPercent}%. Uses synced eBay / Amazon listing prices and
+                imported Temu prices.
               </p>
             </div>
 
@@ -87,10 +176,9 @@ export default async function ProductsPage({ searchParams }: ProductsPageProps) 
               <CardHeader className="border-b border-border/50 bg-muted/20">
                 <CardTitle>Product catalog</CardTitle>
                 <CardDescription>
-                  Synced from your Shopify product catalog. Enter the cost you pay
-                  per unit (ex-VAT). Use &quot;Import Temu listings&quot; to pull
-                  Temu products and their selling prices into this list. eBay,
-                  Amazon, and Temu add VAT in profit calculations.
+                  Enter the cost you pay per unit (ex-VAT). Channels at or above{" "}
+                  {targetPercent}% show green; below target show red with the
+                  sell price needed to hit {targetPercent}%.
                   {searchQuery ? ` Showing matches for “${searchQuery}”.` : ""}
                 </CardDescription>
               </CardHeader>
@@ -100,15 +188,17 @@ export default async function ProductsPage({ searchParams }: ProductsPageProps) 
                     <TableHeader>
                       <TableRow className="hover:bg-transparent">
                         <TableHead className="w-16 pl-6" />
-                        <TableHead className="w-[26%]">Product</TableHead>
+                        <TableHead className="w-[24%]">Product</TableHead>
                         <TableHead className="w-[12%]">SKU</TableHead>
                         <TableHead className="w-[12%]">Temu SKU</TableHead>
-                        <TableHead className="w-[14%]">Temu price</TableHead>
-                        <TableHead className="w-[14%]">Unit cost</TableHead>
-                        <TableHead className="w-[10%] text-right">
+                        <TableHead className="w-[12%]">Unit cost</TableHead>
+                        <TableHead className="w-[18%]">
+                          {targetPercent}% markup
+                        </TableHead>
+                        <TableHead className="w-[8%] text-right">
                           In orders
                         </TableHead>
-                        <TableHead className="w-[10%] pr-6 text-right">
+                        <TableHead className="w-[8%] pr-6 text-right">
                           Label
                         </TableHead>
                       </TableRow>
@@ -130,7 +220,9 @@ export default async function ProductsPage({ searchParams }: ProductsPageProps) 
                             colSpan={8}
                             className="h-24 whitespace-normal text-center text-muted-foreground"
                           >
-                            No products match &quot;{searchQuery}&quot;.
+                            {markupFilter === "all"
+                              ? `No products match “${searchQuery}”.`
+                              : "No products in this markup filter."}
                           </TableCell>
                         </TableRow>
                       ) : (
@@ -177,37 +269,13 @@ export default async function ProductsPage({ searchParams }: ProductsPageProps) 
                               )}
                             </TableCell>
                             <TableCell className="align-top whitespace-normal">
-                              {product.temuPrice != null ? (
-                                <div>
-                                  <p className="tabular-nums font-medium">
-                                    {formatMoney(
-                                      product.temuPrice,
-                                      product.temuPriceCurrency || "GBP",
-                                    )}
-                                  </p>
-                                  {product.unitCost != null ? (
-                                    <p className="text-xs text-muted-foreground">
-                                      {formatMoney(
-                                        product.temuPrice - product.unitCost,
-                                        product.temuPriceCurrency || "GBP",
-                                      )}{" "}
-                                      vs cost
-                                    </p>
-                                  ) : (
-                                    <p className="text-xs text-muted-foreground">
-                                      Add a unit cost to compare
-                                    </p>
-                                  )}
-                                </div>
-                              ) : (
-                                <span className="text-muted-foreground">—</span>
-                              )}
-                            </TableCell>
-                            <TableCell className="align-top whitespace-normal">
                               <ProductCostInput
                                 sku={product.sku}
                                 initialCost={product.unitCost}
                               />
+                            </TableCell>
+                            <TableCell className="align-top whitespace-normal">
+                              <MarkupStatusCell summary={product.markup} />
                             </TableCell>
                             <TableCell className="text-right tabular-nums text-muted-foreground">
                               {product.orderLineCount}
