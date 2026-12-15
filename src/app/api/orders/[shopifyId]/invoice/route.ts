@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import {
   buildOrderInvoicePdf,
+  getInvoiceCompanyNumber,
   getInvoiceVatNumber,
 } from "@/lib/orders/invoice-pdf";
 import { getPackSheetCompanyInfo } from "@/lib/orders/pack-sheet-company";
@@ -34,6 +35,7 @@ export async function GET(_request: Request, context: RouteContext) {
     const pdfBytes = await buildOrderInvoicePdf(order, {
       ...company,
       vatNumber: getInvoiceVatNumber(),
+      companyNumber: getInvoiceCompanyNumber(),
     });
     const filename = `invoice-${order.orderNumber.replace(/[^\w.-]+/g, "_")}.pdf`;
 

@@ -141,11 +141,21 @@ async function loadLogoBytes(): Promise<Uint8Array | null> {
 
 export type InvoiceCompanyInfo = PackSheetCompanyInfo & {
   vatNumber: string | null;
+  companyNumber: string | null;
 };
+
+const DEFAULT_INVOICE_VAT_NUMBER = "GB 497636431";
 
 export function getInvoiceVatNumber(): string | null {
   const value = process.env.INVOICE_VAT_NUMBER?.trim();
-  return value || null;
+  return value || DEFAULT_INVOICE_VAT_NUMBER;
+}
+
+const DEFAULT_INVOICE_COMPANY_NUMBER = "17304649";
+
+export function getInvoiceCompanyNumber(): string | null {
+  const value = process.env.INVOICE_COMPANY_NUMBER?.trim();
+  return value || DEFAULT_INVOICE_COMPANY_NUMBER;
 }
 
 type Fonts = { regular: PDFFont; bold: PDFFont };
@@ -166,10 +176,16 @@ function drawFooter(
   });
 
   const site = company.website?.replace(/^https?:\/\//, "") || "tstrade.co.uk";
-  page.drawText(site, {
+  const legalBits = [
+    company.vatNumber ? `VAT ${company.vatNumber}` : null,
+    company.companyNumber ? `Company No. ${company.companyNumber}` : null,
+  ].filter((bit): bit is string => Boolean(bit));
+  const leftFooter = [site, ...legalBits].join("  ·  ");
+
+  page.drawText(leftFooter, {
     x: MARGIN_X,
     y,
-    size: 8,
+    size: 7.5,
     font: fonts.regular,
     color: MUTED,
   });
@@ -259,20 +275,27 @@ export async function buildOrderInvoicePdf(
     };
   });
 
-  const totals: Array<{ label: string; value: string; bold?: boolean }> = [
-    { label: "Subtotal", value: formatMoney(order.subtotal, order.currency) },
-  ];
-  if (order.shippingCharged > 0) {
+  const totals: Array<{ label: string; value: string; bold?: boolean }> = [];
+  const hasExtras = order.shippingCharged > 0 || order.tax > 0;
+  // Only show Subtotal when shipping/tax break it out — avoids a redundant
+  // second total line (and overlapping boxes) on simple invoices.
+  if (hasExtras) {
     totals.push({
-      label: "Shipping",
-      value: formatMoney(order.shippingCharged, order.currency),
+      label: "Subtotal",
+      value: formatMoney(order.subtotal, order.currency),
     });
-  }
-  if (order.tax > 0) {
-    totals.push({
-      label: "Tax / VAT",
-      value: formatMoney(order.tax, order.currency),
-    });
+    if (order.shippingCharged > 0) {
+      totals.push({
+        label: "Shipping",
+        value: formatMoney(order.shippingCharged, order.currency),
+      });
+    }
+    if (order.tax > 0) {
+      totals.push({
+        label: "Tax / VAT",
+        value: formatMoney(order.tax, order.currency),
+      });
+    }
   }
   totals.push({
     label: "Total",
@@ -365,7 +388,18 @@ export async function buildOrderInvoicePdf(
   leftY -= 11;
 
   if (company.vatNumber) {
-    page.drawText(`VAT: ${company.vatNumber}`, {
+    page.drawText(`VAT No. ${company.vatNumber}`, {
+      x: MARGIN_X,
+      y: leftY,
+      size: 8.5,
+      font: fonts.regular,
+      color: MUTED,
+    });
+    leftY -= 11;
+  }
+
+  if (company.companyNumber) {
+    page.drawText(`Company No. ${company.companyNumber}`, {
       x: MARGIN_X,
       y: leftY,
       size: 8.5,
@@ -575,16 +609,6 @@ export async function buildOrderInvoicePdf(
     const labelFont = row.bold ? fonts.bold : fonts.regular;
     const valueFont = row.bold ? fonts.bold : fonts.regular;
     const size = row.bold ? 11 : 9.5;
-
-    if (row.bold) {
-      page.drawRectangle({
-        x: totalsLeft - mm(2),
-        y: y - mm(2),
-        width: CONTENT_RIGHT - totalsLeft + mm(2),
-        height: mm(9),
-        color: BAND,
-      });
-    }
 
     page.drawText(row.label, {
       x: totalsLeft,
