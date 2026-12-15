@@ -1,8 +1,12 @@
+import fs from "fs/promises";
+import path from "path";
+
 import {
   PDFDocument,
   StandardFonts,
   rgb,
   type PDFFont,
+  type PDFImage,
   type PDFPage,
 } from "pdf-lib";
 
@@ -19,7 +23,15 @@ function mm(value: number): number {
 const PAGE_WIDTH = mm(210);
 const PAGE_HEIGHT = mm(297);
 const MARGIN_X = mm(18);
-const MARGIN_TOP = mm(18);
+const MARGIN_TOP = mm(16);
+const MARGIN_BOTTOM = mm(18);
+const CONTENT_RIGHT = PAGE_WIDTH - MARGIN_X;
+
+const INK = rgb(0.12, 0.12, 0.12);
+const MUTED = rgb(0.42, 0.42, 0.42);
+const RULE = rgb(0.86, 0.86, 0.86);
+const BAND = rgb(0.96, 0.96, 0.96);
+const ACCENT = rgb(0.957, 0.478, 0.071); // tstrade orange #F47A12
 
 function wrapText(
   text: string,
@@ -74,7 +86,7 @@ function drawRightText(
   y: number,
   size: number,
   font: PDFFont,
-  color = rgb(0.1, 0.1, 0.1),
+  color = INK,
 ) {
   const width = font.widthOfTextAtSize(text, size);
   page.drawText(text, {
@@ -86,6 +98,47 @@ function drawRightText(
   });
 }
 
+async function loadLogoBytes(): Promise<Uint8Array | null> {
+  const candidates = [
+    path.join(
+      /*turbopackIgnore: true*/ process.cwd(),
+      "public",
+      "brand",
+      "tstrade-logo-print-black.png",
+    ),
+    path.join(
+      /*turbopackIgnore: true*/ process.cwd(),
+      "public",
+      "brand",
+      "tstrade-logo.png",
+    ),
+  ];
+
+  for (const filePath of candidates) {
+    try {
+      const bytes = new Uint8Array(await fs.readFile(filePath));
+      if (bytes.length >= 8) {
+        return bytes;
+      }
+    } catch {
+      // Try the next candidate.
+    }
+  }
+
+  try {
+    const response = await fetch(
+      "https://tstrade.co.uk/cdn/shop/t/3/assets/tstrade-logo.png",
+      { cache: "force-cache" },
+    );
+    if (!response.ok) {
+      return null;
+    }
+    return new Uint8Array(await response.arrayBuffer());
+  } catch {
+    return null;
+  }
+}
+
 export type InvoiceCompanyInfo = PackSheetCompanyInfo & {
   vatNumber: string | null;
 };
@@ -93,6 +146,36 @@ export type InvoiceCompanyInfo = PackSheetCompanyInfo & {
 export function getInvoiceVatNumber(): string | null {
   const value = process.env.INVOICE_VAT_NUMBER?.trim();
   return value || null;
+}
+
+type Fonts = { regular: PDFFont; bold: PDFFont };
+
+function drawFooter(
+  page: PDFPage,
+  fonts: Fonts,
+  company: InvoiceCompanyInfo,
+  pageIndex: number,
+  pageCount: number,
+) {
+  const y = MARGIN_BOTTOM - mm(2);
+  page.drawLine({
+    start: { x: MARGIN_X, y: y + mm(8) },
+    end: { x: CONTENT_RIGHT, y: y + mm(8) },
+    thickness: 0.6,
+    color: RULE,
+  });
+
+  const site = company.website?.replace(/^https?:\/\//, "") || "tstrade.co.uk";
+  page.drawText(site, {
+    x: MARGIN_X,
+    y,
+    size: 8,
+    font: fonts.regular,
+    color: MUTED,
+  });
+
+  const pageLabel = `Page ${pageIndex} of ${pageCount}`;
+  drawRightText(page, pageLabel, CONTENT_RIGHT, y, 8, fonts.regular, MUTED);
 }
 
 /**
@@ -103,274 +186,441 @@ export async function buildOrderInvoicePdf(
   company: InvoiceCompanyInfo,
 ): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
-  const font = await doc.embedFont(StandardFonts.Helvetica);
-  const fontBold = await doc.embedFont(StandardFonts.HelveticaBold);
-  const ink = rgb(0.12, 0.12, 0.12);
-  const muted = rgb(0.4, 0.4, 0.4);
-  const line = rgb(0.82, 0.82, 0.82);
+  const fonts: Fonts = {
+    regular: await doc.embedFont(StandardFonts.Helvetica),
+    bold: await doc.embedFont(StandardFonts.HelveticaBold),
+  };
 
-  const page = doc.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
+  let logo: PDFImage | null = null;
+  const logoBytes = await loadLogoBytes();
+  if (logoBytes) {
+    try {
+      logo = await doc.embedPng(logoBytes);
+    } catch {
+      logo = null;
+    }
+  }
+
+  const channel = getSalesChannel(order.tags);
+  const companyName = company.name?.trim() || "tstrade";
+  const websiteDisplay =
+    company.website?.replace(/^https?:\/\//, "") || "tstrade.co.uk";
+
+  const metaRows: Array<{ label: string; value: string }> = [
+    { label: "Invoice no.", value: order.orderNumber },
+    { label: "Order date", value: formatDate(order.createdAt) },
+    { label: "Channel", value: channel },
+  ];
+  if (order.ebayOrderId) {
+    metaRows.push({ label: "eBay order", value: order.ebayOrderId });
+  }
+  if (order.amazonOrderId) {
+    metaRows.push({ label: "Amazon order", value: order.amazonOrderId });
+  }
+  if (order.temuOrderId) {
+    metaRows.push({ label: "Temu order", value: order.temuOrderId });
+  }
+
+  const shipLines = [
+    order.buyerName?.trim() || "Customer",
+    ...formatShippingAddressLines(order.shippingAddress),
+  ];
+
+  const colQty = MARGIN_X + mm(2);
+  const colSku = MARGIN_X + mm(14);
+  const colItem = MARGIN_X + mm(48);
+  const colUnit = CONTENT_RIGHT - mm(52);
+  const colTotal = CONTENT_RIGHT - mm(2);
+  const itemWidth = colUnit - colItem - mm(4);
+
+  type LineRow = {
+    qty: string;
+    sku: string;
+    titleLines: string[];
+    unit: string;
+    lineTotal: string;
+    height: number;
+  };
+
+  const lineRows: LineRow[] = order.lineItems.map((item) => {
+    const sku =
+      resolveLineItemSkuForDisplay(item.sku, item.title, item.temuSku) || "—";
+    const titleLines = wrapText(item.title, fonts.regular, 9, itemWidth).slice(
+      0,
+      3,
+    );
+    return {
+      qty: String(item.quantity),
+      sku: sku.slice(0, 24),
+      titleLines,
+      unit: formatMoney(item.price, order.currency),
+      lineTotal: formatMoney(item.price * item.quantity, order.currency),
+      height: Math.max(16, titleLines.length * 11 + 8),
+    };
+  });
+
+  const totals: Array<{ label: string; value: string; bold?: boolean }> = [
+    { label: "Subtotal", value: formatMoney(order.subtotal, order.currency) },
+  ];
+  if (order.shippingCharged > 0) {
+    totals.push({
+      label: "Shipping",
+      value: formatMoney(order.shippingCharged, order.currency),
+    });
+  }
+  if (order.tax > 0) {
+    totals.push({
+      label: "Tax / VAT",
+      value: formatMoney(order.tax, order.currency),
+    });
+  }
+  totals.push({
+    label: "Total",
+    value: formatMoney(order.revenue, order.currency),
+    bold: true,
+  });
+
+  const pages: PDFPage[] = [];
+  const ensurePage = () => {
+    const page = doc.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
+    pages.push(page);
+    return page;
+  };
+
+  let page = ensurePage();
   let y = PAGE_HEIGHT - MARGIN_TOP;
 
-  const companyName = company.name?.trim() || "Invoice";
+  // Accent bar at very top
+  page.drawRectangle({
+    x: 0,
+    y: PAGE_HEIGHT - mm(3.5),
+    width: PAGE_WIDTH,
+    height: mm(3.5),
+    color: ACCENT,
+  });
+
+  // Logo (left)
+  const logoMaxW = mm(48);
+  const logoMaxH = mm(16);
+  let headerBottom = y;
+
+  if (logo) {
+    const scale = Math.min(logoMaxW / logo.width, logoMaxH / logo.height);
+    const logoW = logo.width * scale;
+    const logoH = logo.height * scale;
+    page.drawImage(logo, {
+      x: MARGIN_X,
+      y: y - logoH,
+      width: logoW,
+      height: logoH,
+    });
+    headerBottom = Math.min(headerBottom, y - logoH);
+  } else {
+    page.drawText(companyName, {
+      x: MARGIN_X,
+      y: y - 14,
+      size: 16,
+      font: fonts.bold,
+      color: INK,
+    });
+    headerBottom = y - 18;
+  }
+
+  // INVOICE title (right)
+  drawRightText(page, "INVOICE", CONTENT_RIGHT, y - 14, 22, fonts.bold, INK);
+  headerBottom = Math.min(headerBottom, y - 22);
+
+  y = headerBottom - mm(4);
+
+  // Company block (left) + invoice meta (right)
+  const companyBlockTop = y;
+  let leftY = companyBlockTop;
   page.drawText(companyName, {
     x: MARGIN_X,
-    y,
-    size: 16,
-    font: fontBold,
-    color: ink,
+    y: leftY,
+    size: 10,
+    font: fonts.bold,
+    color: INK,
   });
-  y -= 16;
+  leftY -= 12;
 
   for (const addressLine of company.addressLines) {
     page.drawText(addressLine, {
       x: MARGIN_X,
-      y,
-      size: 9,
-      font,
-      color: muted,
+      y: leftY,
+      size: 8.5,
+      font: fonts.regular,
+      color: MUTED,
     });
-    y -= 12;
+    leftY -= 11;
   }
 
-  if (company.website) {
-    page.drawText(company.website, {
-      x: MARGIN_X,
-      y,
-      size: 9,
-      font,
-      color: muted,
-    });
-    y -= 12;
-  }
+  page.drawText(websiteDisplay, {
+    x: MARGIN_X,
+    y: leftY,
+    size: 8.5,
+    font: fonts.regular,
+    color: ACCENT,
+  });
+  leftY -= 11;
 
   if (company.vatNumber) {
-    page.drawText(`VAT number: ${company.vatNumber}`, {
+    page.drawText(`VAT: ${company.vatNumber}`, {
       x: MARGIN_X,
-      y,
-      size: 9,
-      font,
-      color: muted,
+      y: leftY,
+      size: 8.5,
+      font: fonts.regular,
+      color: MUTED,
     });
-    y -= 12;
+    leftY -= 11;
   }
 
-  y -= 8;
-  page.drawText("INVOICE", {
-    x: MARGIN_X,
-    y,
-    size: 20,
-    font: fontBold,
-    color: ink,
+  let rightY = companyBlockTop;
+  const metaLabelWidth = mm(28);
+  for (const row of metaRows) {
+    drawRightText(
+      page,
+      row.label,
+      CONTENT_RIGHT - metaLabelWidth - mm(2),
+      rightY,
+      8.5,
+      fonts.regular,
+      MUTED,
+    );
+    drawRightText(
+      page,
+      row.value,
+      CONTENT_RIGHT,
+      rightY,
+      8.5,
+      fonts.bold,
+      INK,
+    );
+    rightY -= 12;
+  }
+
+  y = Math.min(leftY, rightY) - mm(6);
+
+  // Divider
+  page.drawLine({
+    start: { x: MARGIN_X, y },
+    end: { x: CONTENT_RIGHT, y },
+    thickness: 1,
+    color: RULE,
   });
-  y -= 22;
+  y -= mm(8);
 
-  const channel = getSalesChannel(order.tags);
-  const metaLeft = [
-    `Invoice number: ${order.orderNumber}`,
-    `Order date: ${formatDate(order.createdAt)}`,
-    `Sales channel: ${channel}`,
-  ];
-  if (order.ebayOrderId) {
-    metaLeft.push(`eBay order: ${order.ebayOrderId}`);
-  }
-  if (order.amazonOrderId) {
-    metaLeft.push(`Amazon order: ${order.amazonOrderId}`);
-  }
-
-  for (const row of metaLeft) {
-    page.drawText(row, {
-      x: MARGIN_X,
-      y,
-      size: 10,
-      font,
-      color: ink,
-    });
-    y -= 14;
-  }
-
-  y -= 10;
+  // Bill / ship to
   page.drawText("Bill to / Ship to", {
     x: MARGIN_X,
     y,
-    size: 10,
-    font: fontBold,
-    color: ink,
-  });
-  y -= 14;
-
-  const buyer = order.buyerName?.trim() || "Customer";
-  page.drawText(buyer, {
-    x: MARGIN_X,
-    y,
-    size: 10,
-    font,
-    color: ink,
+    size: 8,
+    font: fonts.bold,
+    color: MUTED,
   });
   y -= 13;
 
-  for (const addressLine of formatShippingAddressLines(order.shippingAddress)) {
-    page.drawText(addressLine, {
+  for (const [index, line] of shipLines.entries()) {
+    page.drawText(line, {
       x: MARGIN_X,
       y,
-      size: 10,
-      font,
-      color: ink,
+      size: index === 0 ? 10 : 9,
+      font: index === 0 ? fonts.bold : fonts.regular,
+      color: INK,
     });
-    y -= 13;
+    y -= index === 0 ? 13 : 12;
   }
 
-  y -= 12;
-  page.drawLine({
-    start: { x: MARGIN_X, y },
-    end: { x: PAGE_WIDTH - MARGIN_X, y },
-    thickness: 1,
-    color: line,
-  });
-  y -= 18;
+  y -= mm(4);
 
-  const colQty = MARGIN_X;
-  const colSku = MARGIN_X + mm(14);
-  const colItem = MARGIN_X + mm(48);
-  const colUnit = PAGE_WIDTH - MARGIN_X - mm(55);
-  const colTotal = PAGE_WIDTH - MARGIN_X;
-  const itemWidth = colUnit - colItem - mm(4);
+  const drawTableHeader = (target: PDFPage, headerY: number) => {
+    const bandHeight = mm(8);
+    target.drawRectangle({
+      x: MARGIN_X,
+      y: headerY - mm(2.5),
+      width: CONTENT_RIGHT - MARGIN_X,
+      height: bandHeight,
+      color: BAND,
+    });
+    const textY = headerY;
+    target.drawText("Qty", {
+      x: colQty,
+      y: textY,
+      size: 8,
+      font: fonts.bold,
+      color: MUTED,
+    });
+    target.drawText("SKU", {
+      x: colSku,
+      y: textY,
+      size: 8,
+      font: fonts.bold,
+      color: MUTED,
+    });
+    target.drawText("Item", {
+      x: colItem,
+      y: textY,
+      size: 8,
+      font: fonts.bold,
+      color: MUTED,
+    });
+    drawRightText(
+      target,
+      "Unit price",
+      colUnit + mm(22),
+      textY,
+      8,
+      fonts.bold,
+      MUTED,
+    );
+    drawRightText(target, "Line total", colTotal, textY, 8, fonts.bold, MUTED);
+    return headerY - bandHeight - mm(2);
+  };
 
-  page.drawText("Qty", {
-    x: colQty,
-    y,
-    size: 9,
-    font: fontBold,
-    color: muted,
-  });
-  page.drawText("SKU", {
-    x: colSku,
-    y,
-    size: 9,
-    font: fontBold,
-    color: muted,
-  });
-  page.drawText("Item", {
-    x: colItem,
-    y,
-    size: 9,
-    font: fontBold,
-    color: muted,
-  });
-  drawRightText(page, "Unit price", colUnit + mm(22), y, 9, fontBold, muted);
-  drawRightText(page, "Line total", colTotal, y, 9, fontBold, muted);
-  y -= 8;
-  page.drawLine({
-    start: { x: MARGIN_X, y },
-    end: { x: PAGE_WIDTH - MARGIN_X, y },
-    thickness: 0.75,
-    color: line,
-  });
-  y -= 14;
+  y = drawTableHeader(page, y);
 
-  for (const item of order.lineItems) {
-    if (y < mm(55)) {
-      page.drawText("Continued on next page…", {
-        x: MARGIN_X,
-        y,
-        size: 9,
-        font,
-        color: muted,
+  const minYForRows = MARGIN_BOTTOM + mm(28);
+
+  for (const row of lineRows) {
+    if (y - row.height < minYForRows) {
+      page = ensurePage();
+      y = PAGE_HEIGHT - MARGIN_TOP;
+      page.drawRectangle({
+        x: 0,
+        y: PAGE_HEIGHT - mm(3.5),
+        width: PAGE_WIDTH,
+        height: mm(3.5),
+        color: ACCENT,
       });
-      break;
+      page.drawText(`Invoice ${order.orderNumber} (continued)`, {
+        x: MARGIN_X,
+        y: y - 10,
+        size: 10,
+        font: fonts.bold,
+        color: INK,
+      });
+      y -= mm(12);
+      y = drawTableHeader(page, y);
     }
 
-    const sku =
-      resolveLineItemSkuForDisplay(item.sku, item.title, item.temuSku) || "—";
-    const titleLines = wrapText(item.title, font, 9, itemWidth);
-    const unit = formatMoney(item.price, order.currency);
-    const lineTotal = formatMoney(item.price * item.quantity, order.currency);
     const rowTop = y;
-
-    page.drawText(String(item.quantity), {
+    page.drawText(row.qty, {
       x: colQty,
       y: rowTop,
       size: 9,
-      font,
-      color: ink,
+      font: fonts.regular,
+      color: INK,
     });
-    page.drawText(sku.slice(0, 22), {
+    page.drawText(row.sku, {
       x: colSku,
       y: rowTop,
       size: 8,
-      font,
-      color: ink,
+      font: fonts.regular,
+      color: INK,
     });
-
-    titleLines.slice(0, 3).forEach((titleLine, index) => {
+    row.titleLines.forEach((titleLine, index) => {
       page.drawText(titleLine, {
         x: colItem,
         y: rowTop - index * 11,
         size: 9,
-        font,
-        color: ink,
+        font: fonts.regular,
+        color: INK,
       });
-    });
-
-    drawRightText(page, unit, colUnit + mm(22), rowTop, 9, font, ink);
-    drawRightText(page, lineTotal, colTotal, rowTop, 9, font, ink);
-
-    y -= Math.max(16, titleLines.slice(0, 3).length * 11 + 6);
-  }
-
-  y -= 6;
-  page.drawLine({
-    start: { x: MARGIN_X, y },
-    end: { x: PAGE_WIDTH - MARGIN_X, y },
-    thickness: 0.75,
-    color: line,
-  });
-  y -= 18;
-
-  const totals: Array<{ label: string; value: number; bold?: boolean }> = [
-    { label: "Subtotal", value: order.subtotal },
-  ];
-  if (order.shippingCharged > 0) {
-    totals.push({ label: "Shipping", value: order.shippingCharged });
-  }
-  if (order.tax > 0) {
-    totals.push({ label: "Tax / VAT", value: order.tax });
-  }
-  totals.push({ label: "Total", value: order.revenue, bold: true });
-
-  for (const row of totals) {
-    const labelFont = row.bold ? fontBold : font;
-    const valueFont = row.bold ? fontBold : font;
-    page.drawText(row.label, {
-      x: colUnit - mm(10),
-      y,
-      size: row.bold ? 11 : 10,
-      font: labelFont,
-      color: ink,
     });
     drawRightText(
       page,
-      formatMoney(row.value, order.currency),
-      colTotal,
-      y,
-      row.bold ? 11 : 10,
-      valueFont,
-      ink,
+      row.unit,
+      colUnit + mm(22),
+      rowTop,
+      9,
+      fonts.regular,
+      INK,
     );
+    drawRightText(page, row.lineTotal, colTotal, rowTop, 9, fonts.regular, INK);
+
+    y -= row.height;
+    page.drawLine({
+      start: { x: MARGIN_X, y: y + 4 },
+      end: { x: CONTENT_RIGHT, y: y + 4 },
+      thickness: 0.4,
+      color: RULE,
+    });
+  }
+
+  // Totals need space
+  const totalsBlockHeight = totals.length * 16 + mm(28);
+  if (y - totalsBlockHeight < minYForRows) {
+    page = ensurePage();
+    y = PAGE_HEIGHT - MARGIN_TOP - mm(8);
+    page.drawRectangle({
+      x: 0,
+      y: PAGE_HEIGHT - mm(3.5),
+      width: PAGE_WIDTH,
+      height: mm(3.5),
+      color: ACCENT,
+    });
+  }
+
+  y -= mm(4);
+  page.drawLine({
+    start: { x: MARGIN_X, y },
+    end: { x: CONTENT_RIGHT, y },
+    thickness: 0.75,
+    color: RULE,
+  });
+  y -= mm(8);
+
+  const totalsLeft = CONTENT_RIGHT - mm(70);
+  for (const row of totals) {
+    const labelFont = row.bold ? fonts.bold : fonts.regular;
+    const valueFont = row.bold ? fonts.bold : fonts.regular;
+    const size = row.bold ? 11 : 9.5;
+
+    if (row.bold) {
+      page.drawRectangle({
+        x: totalsLeft - mm(2),
+        y: y - mm(2),
+        width: CONTENT_RIGHT - totalsLeft + mm(2),
+        height: mm(9),
+        color: BAND,
+      });
+    }
+
+    page.drawText(row.label, {
+      x: totalsLeft,
+      y,
+      size,
+      font: labelFont,
+      color: INK,
+    });
+    drawRightText(page, row.value, colTotal, y, size, valueFont, INK);
     y -= row.bold ? 18 : 15;
   }
 
-  y -= 16;
-  page.drawText(
-    "This invoice is issued for your records. Payment was taken through the sales channel shown above.",
-    {
+  y -= mm(8);
+  const note =
+    "Thank you for your order. Payment was taken through the sales channel shown above. This invoice is issued for your records.";
+  for (const line of wrapText(
+    note,
+    fonts.regular,
+    8,
+    CONTENT_RIGHT - MARGIN_X,
+  )) {
+    if (y < MARGIN_BOTTOM + mm(12)) break;
+    page.drawText(line, {
       x: MARGIN_X,
       y,
       size: 8,
-      font,
-      color: muted,
-    },
-  );
+      font: fonts.regular,
+      color: MUTED,
+    });
+    y -= 11;
+  }
+
+  const pageCount = pages.length;
+  pages.forEach((p, index) => {
+    drawFooter(p, fonts, company, index + 1, pageCount);
+  });
 
   return doc.save();
 }
