@@ -1,3 +1,4 @@
+import { orderNetRevenue } from "@/lib/orders/refunds";
 import { getOrderLocationLabel } from "@/lib/orders/shipping-address";
 import type { StoredOrder } from "@/lib/orders/types";
 
@@ -15,7 +16,7 @@ export function aggregateOrderLocations(orders: StoredOrder[]): LocationStat[] {
     const label = getOrderLocationLabel(order);
     const entry = byLocation.get(label) ?? { orders: 0, revenue: 0 };
     entry.orders += 1;
-    entry.revenue += order.revenue;
+    entry.revenue += orderNetRevenue(order);
     byLocation.set(label, entry);
   }
 

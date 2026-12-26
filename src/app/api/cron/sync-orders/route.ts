@@ -14,6 +14,7 @@ import {
   pushShopifyTrackingToMarketplaces,
 } from "@/lib/orders/sync-dispatch";
 import { syncEbayFeesFromFinancesApi } from "@/lib/ebay/sync-fees";
+import { syncEbayRefundsFromApis } from "@/lib/ebay/sync-refunds";
 import { getStoredEbayRefreshToken } from "@/lib/ebay/token-store";
 import { importMarketplaceOrders } from "@/lib/shopify/import-marketplace-orders";
 import {
@@ -94,6 +95,20 @@ async function runAutoSync(): Promise<void> {
       await syncEbayFeesFromFinancesApi({ days: 30 });
     } catch (error) {
       console.error("[cron/sync-orders] eBay fee sync failed:", error);
+    }
+
+    try {
+      const refunds = await syncEbayRefundsFromApis({ days: 90 });
+      console.info(
+        "[cron/sync-orders] eBay refund sync",
+        JSON.stringify({
+          updated: refunds.updated,
+          refundedOrders: refunds.refundedOrders,
+          refundTransactions: refunds.refundTransactions,
+        }),
+      );
+    } catch (error) {
+      console.error("[cron/sync-orders] eBay refund sync failed:", error);
     }
 
     try {

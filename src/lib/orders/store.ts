@@ -53,6 +53,12 @@ function normalizeLegacyOrder(order: StoredOrder & { shipping?: number }): Store
   if (order.cancelledAt === undefined) {
     order.cancelledAt = null;
   }
+  if (order.refundAmount == null || !Number.isFinite(order.refundAmount)) {
+    order.refundAmount = 0;
+  }
+  if (order.refundedAt === undefined) {
+    order.refundedAt = null;
+  }
   if (order.tags === undefined) {
     order.tags = null;
   }
@@ -206,6 +212,18 @@ async function saveOrdersToJson(
             order.shippingLabelCost ?? previous?.shippingLabelCost ?? null,
           shippingLabelGid:
             order.shippingLabelGid ?? previous?.shippingLabelGid ?? null,
+          refundAmount: Math.max(
+            order.refundAmount ?? 0,
+            previous?.refundAmount ?? 0,
+          ),
+          refundedAt: order.refundedAt ?? previous?.refundedAt ?? null,
+          financialStatus:
+            (previous?.financialStatus === "refunded" ||
+              previous?.financialStatus === "partially_refunded") &&
+            order.financialStatus !== "refunded" &&
+            order.financialStatus !== "partially_refunded"
+              ? previous.financialStatus
+              : order.financialStatus,
         },
         skuDefaults,
       ),

@@ -4,6 +4,7 @@ import {
   type SalesChannel,
 } from "@/lib/orders/channel";
 import { resolveLineItemSkuForDisplay } from "@/lib/orders/line-item-sku";
+import { orderNetRevenue } from "@/lib/orders/refunds";
 import type { StoredLineItem, StoredOrder } from "@/lib/orders/types";
 
 export type ProductChannelStats = {
@@ -131,7 +132,7 @@ export function aggregateTopProductsByChannel(
       }
 
       stats.unitsSold += item.quantity;
-      stats.revenue += order.revenue * share;
+      stats.revenue += orderNetRevenue(order) * share;
       stats.cost += (order.cost ?? 0) * share;
       if (hasProfit) {
         stats.profit += order.profit! * share;

@@ -91,6 +91,15 @@ export type ShopifyOrder = {
   fulfillments?: ShopifyFulfillment[];
   note_attributes?: ShopifyNoteAttribute[];
   line_items: ShopifyLineItem[];
+  refunds?: Array<{
+    created_at?: string | null;
+    processed_at?: string | null;
+    transactions?: Array<{
+      amount?: string;
+      kind?: string;
+      status?: string;
+    }>;
+  }>;
 };
 
 export type ShopifyOrdersResponse = {

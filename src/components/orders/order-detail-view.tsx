@@ -54,6 +54,7 @@ import {
   getProductCostBreakdown,
 } from "@/lib/orders/product-cost-vat";
 import { isOrderCancelled } from "@/lib/orders/order-status";
+import { orderNetRevenue } from "@/lib/orders/refunds";
 import { formatShippingAddressLines, getShippingPhone, phoneTelHref } from "@/lib/orders/shipping-address";
 import type { StoredOrder } from "@/lib/orders/types";
 import {
@@ -524,6 +525,19 @@ export function OrderDetailView({
                 value={formatMoney(order.revenue, currency)}
                 emphasize
               />
+              {order.refundAmount > 0 ? (
+                <>
+                  <DetailRow
+                    label="Refunded"
+                    value={formatMoney(order.refundAmount, currency)}
+                  />
+                  <DetailRow
+                    label="Net revenue"
+                    value={formatMoney(orderNetRevenue(order), currency)}
+                    emphasize
+                  />
+                </>
+              ) : null}
             </div>
             <div className="divide-y divide-border/60">
               <DetailRow

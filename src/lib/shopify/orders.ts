@@ -23,6 +23,37 @@ function parseAmount(value: string | undefined): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+function shopifyRefundSummary(order: ShopifyOrder): {
+  refundAmount: number;
+  refundedAt: string | null;
+} {
+  let refundAmount = 0;
+  let refundedAt: string | null = null;
+
+  for (const refund of order.refunds ?? []) {
+    const refundDate = refund.processed_at?.trim() || refund.created_at?.trim() || null;
+    for (const transaction of refund.transactions ?? []) {
+      const kind = transaction.kind?.trim().toLowerCase();
+      const status = transaction.status?.trim().toLowerCase();
+      if (kind !== "refund" || (status && status !== "success")) {
+        continue;
+      }
+      refundAmount += parseAmount(transaction.amount);
+      if (refundDate && (!refundedAt || refundDate > refundedAt)) {
+        refundedAt = refundDate;
+      }
+    }
+  }
+
+  refundAmount = Math.round(refundAmount * 100) / 100;
+  const status = order.financial_status.trim().toLowerCase();
+  if (refundAmount <= 0 && status === "refunded") {
+    refundAmount = parseAmount(order.total_price);
+  }
+
+  return { refundAmount, refundedAt };
+}
+
 function parseNextPageInfo(linkHeader: string | null): string | null {
   if (!linkHeader) {
     return null;
@@ -95,6 +126,7 @@ import { parseTemuSkuFromProperties } from "@/lib/orders/temu-sku";
 
 function normalizeOrder(order: ShopifyOrder): StoredOrder {
   const revenue = parseAmount(order.total_price);
+  const refund = shopifyRefundSummary(order);
   const lineItems: StoredLineItem[] = order.line_items.map((item) => {
     const temuSku = parseTemuSkuFromProperties(item.properties);
     return {
@@ -152,6 +184,8 @@ function normalizeOrder(order: ShopifyOrder): StoredOrder {
     geocodedAt: null,
     currency: order.currency,
     revenue,
+    refundAmount: refund.refundAmount,
+    refundedAt: refund.refundedAt,
     subtotal: parseAmount(order.subtotal_price),
     tax: parseAmount(order.total_tax),
     shippingCharged: parseAmount(
@@ -184,6 +218,39 @@ export async function fetchShopifyOrdersUpdatedSince(
   updatedAtMin: string,
 ): Promise<StoredOrder[]> {
   return fetchShopifyOrdersPages(updatedAtMin);
+}
+
+export async function fetchShopifyRefundedOrders(): Promise<StoredOrder[]> {
+  const byId = new Map<number, StoredOrder>();
+  let pageInfo: string | null = null;
+  let pages = 0;
+
+  while (pages < 8) {
+    const params = new URLSearchParams({ limit: String(PAGE_SIZE) });
+    if (pageInfo) {
+      params.set("page_info", pageInfo);
+    } else {
+      params.set("status", "any");
+      params.set("financial_status", "refunded,partially_refunded");
+    }
+
+    const { data, linkHeader } = await shopifyAdminFetchWithLink<ShopifyOrdersResponse>(
+      `/orders.json?${params.toString()}`,
+    );
+
+    for (const order of data.orders ?? []) {
+      const normalized = normalizeOrder(order);
+      byId.set(normalized.shopifyId, normalized);
+    }
+
+    pageInfo = parseNextPageInfo(linkHeader);
+    pages += 1;
+    if (!pageInfo || !(data.orders ?? []).length) {
+      break;
+    }
+  }
+
+  return [...byId.values()];
 }
 
 async function fetchShopifyOrdersPages(

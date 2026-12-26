@@ -3,6 +3,7 @@ import {
   type DateRangeKey,
 } from "@/lib/date-range";
 import { getSalesChannel, type SalesChannel } from "@/lib/orders/channel";
+import { orderNetRevenue } from "@/lib/orders/refunds";
 import type { StoredOrder } from "@/lib/orders/types";
 
 const TIMEZONE = "Europe/London";
@@ -127,7 +128,7 @@ function emptyDay(): MutableDay {
 
 function addOrderToDay(day: MutableDay, channel: SalesChannel, order: StoredOrder) {
   if (channel === "eBay") {
-    day.ebayRevenue += order.revenue;
+    day.ebayRevenue += orderNetRevenue(order);
     day.ebayOrders += 1;
     if (order.profit != null) {
       day.ebayProfit += order.profit;
@@ -137,7 +138,7 @@ function addOrderToDay(day: MutableDay, channel: SalesChannel, order: StoredOrde
   }
 
   if (channel === "Amazon") {
-    day.amazonRevenue += order.revenue;
+    day.amazonRevenue += orderNetRevenue(order);
     day.amazonOrders += 1;
     if (order.profit != null) {
       day.amazonProfit += order.profit;

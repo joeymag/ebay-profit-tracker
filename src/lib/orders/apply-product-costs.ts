@@ -149,6 +149,8 @@ export async function recalculateAllOrderProductCosts(
         geocodedAt: row.geocoded_at,
         currency: row.currency,
         revenue: Number(row.revenue),
+        refundAmount: row.refund_amount != null ? Number(row.refund_amount) : 0,
+        refundedAt: row.refunded_at ?? null,
         subtotal: Number(row.subtotal),
         tax: Number(row.tax),
         shippingCharged: Number(row.shipping_charged),

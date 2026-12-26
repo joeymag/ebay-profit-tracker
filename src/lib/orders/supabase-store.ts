@@ -52,6 +52,8 @@ function orderToRow(order: StoredOrder, syncedAt: string): OrderRow {
     geocoded_at: order.geocodedAt,
     currency: order.currency,
     revenue: order.revenue,
+    refund_amount: order.refundAmount ?? 0,
+    refunded_at: order.refundedAt ?? null,
     subtotal: order.subtotal,
     tax: order.tax,
     shipping_charged: order.shippingCharged,
@@ -108,6 +110,8 @@ function rowToOrder(
     geocodedAt: row.geocoded_at,
     currency: row.currency,
     revenue: Number(row.revenue),
+    refundAmount: row.refund_amount != null ? Number(row.refund_amount) : 0,
+    refundedAt: row.refunded_at ?? null,
     subtotal: Number(row.subtotal),
     tax: Number(row.tax),
     shippingCharged: Number(row.shipping_charged),
@@ -297,7 +301,7 @@ export async function saveOrdersToSupabase(
   const { data: existingRows } = await supabase
     .from("orders")
     .select(
-      "shopify_id, buyer_name, ebay_username, ebay_order_id, amazon_order_id, temu_order_id, amazon_deliver_by_at, ebay_deliver_by_at, ebay_fees_actual, ebay_ads_fee_actual, ebay_fees_synced_at, product_cost, product_cost_manual, shipping_label_cost, shipping_label_gid, ebay_fee_rate, ebay_ads_fee_rate, shipping_address1, shipping_address2, shipping_city, shipping_province, shipping_zip, shipping_country, shipping_country_code, shipping_phone, latitude, longitude, geocode_region, geocoded_at, revenue, subtotal, tax, shipping_charged, tags, tracking_numbers, shipping_carrier",
+      "shopify_id, buyer_name, ebay_username, ebay_order_id, amazon_order_id, temu_order_id, amazon_deliver_by_at, ebay_deliver_by_at, ebay_fees_actual, ebay_ads_fee_actual, ebay_fees_synced_at, product_cost, product_cost_manual, shipping_label_cost, shipping_label_gid, ebay_fee_rate, ebay_ads_fee_rate, shipping_address1, shipping_address2, shipping_city, shipping_province, shipping_zip, shipping_country, shipping_country_code, shipping_phone, latitude, longitude, geocode_region, geocoded_at, revenue, subtotal, tax, shipping_charged, tags, tracking_numbers, shipping_carrier, financial_status, refund_amount, refunded_at",
     );
 
   const existingById = new Map(
@@ -363,6 +367,24 @@ export async function saveOrdersToSupabase(
         shippingAddressFingerprint(previousAddress);
 
       const keepTemuMoney = temuMoneyPreserveIds.has(order.shopifyId);
+      const previousRefundAmount =
+        previous?.refund_amount != null ? Number(previous.refund_amount) : 0;
+      const incomingRefundAmount = order.refundAmount ?? 0;
+      const keepMarketplaceRefund =
+        previousRefundAmount > incomingRefundAmount + 0.009;
+      const refundAmount = keepMarketplaceRefund
+        ? previousRefundAmount
+        : incomingRefundAmount;
+      const refundedAt = keepMarketplaceRefund
+        ? previous?.refunded_at ?? order.refundedAt ?? null
+        : order.refundedAt ?? previous?.refunded_at ?? null;
+      const previousStatus = previous?.financial_status?.trim().toLowerCase() ?? "";
+      const incomingStatus = order.financialStatus.trim().toLowerCase();
+      const keepRefundStatus =
+        (previousStatus === "refunded" ||
+          previousStatus === "partially_refunded") &&
+        incomingStatus !== "refunded" &&
+        incomingStatus !== "partially_refunded";
       const previousTracking = previous?.tracking_numbers ?? [];
       const keepTemuTracking =
         getSalesChannel(order.tags) === "Temu" &&
@@ -391,6 +413,11 @@ export async function saveOrdersToSupabase(
                 order.shippingCarrier || previous?.shipping_carrier || null,
             }
           : {}),
+        refundAmount,
+        refundedAt,
+        financialStatus: keepRefundStatus
+          ? previous!.financial_status
+          : order.financialStatus,
         buyerName: identity.buyerName,
         ebayUsername: identity.ebayUsername,
         ebayOrderId: order.ebayOrderId ?? previous?.ebay_order_id ?? null,

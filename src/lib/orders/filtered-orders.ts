@@ -28,6 +28,7 @@ import {
   formatProductFilterLabel,
   parseProductFilter,
 } from "@/lib/orders/product-filter";
+import { orderNetRevenue } from "@/lib/orders/refunds";
 import { getStoredOrders } from "@/lib/orders/store";
 
 export async function getStoredOrdersForRange(searchParams?: {
@@ -104,7 +105,7 @@ export function summarizeOrders(
   currency: string,
   range: DateRangeKey,
 ) {
-  const revenue = orders.reduce((sum, o) => sum + o.revenue, 0);
+  const revenue = orders.reduce((sum, o) => sum + orderNetRevenue(o), 0);
   const productCost = orders.reduce(
     (sum, o) => sum + (effectiveProductCost(o.productCost, o.tags) ?? 0),
     0,

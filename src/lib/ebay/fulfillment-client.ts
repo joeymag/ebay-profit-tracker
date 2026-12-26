@@ -54,6 +54,53 @@ function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+export type EbayOrderPaymentSummary = {
+  refunds?: Array<{
+    amount?: { value?: string; currency?: string };
+    refundDate?: string;
+    refundStatus?: string;
+  }>;
+};
+
+export type EbayFulfillmentOrder = {
+  orderId?: string;
+  orderPaymentStatus?: string;
+  paymentSummary?: EbayOrderPaymentSummary;
+};
+
+export async function getEbayFulfillmentOrder(
+  ebayOrderId: string,
+): Promise<EbayFulfillmentOrder | null> {
+  const variants = ebayOrderIdLookupVariants(ebayOrderId);
+
+  for (let index = 0; index < variants.length; index += 1) {
+    const orderId = encodeURIComponent(variants[index]!);
+    try {
+      const { data } = await ebayFulfillmentFetch<EbayFulfillmentOrder>(
+        `/order/${orderId}`,
+      );
+      if (data.orderId?.trim()) {
+        return data;
+      }
+    } catch (error) {
+      if (
+        error instanceof EbayApiError &&
+        (error.status === 404 || error.status === 400)
+      ) {
+        // Try next ID format.
+      } else {
+        throw error;
+      }
+    }
+
+    if (index < variants.length - 1) {
+      await sleep(120);
+    }
+  }
+
+  return null;
+}
+
 export async function getEbayShippingFulfillments(
   ebayOrderId: string,
 ): Promise<EbayShippingFulfillment[]> {

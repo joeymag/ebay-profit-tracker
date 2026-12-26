@@ -72,6 +72,7 @@ function recomputeFinancials(
   order: Pick<
     StoredOrder,
     | "revenue"
+    | "refundAmount"
     | "productCost"
     | "shippingLabelCost"
     | "tags"
@@ -251,7 +252,7 @@ export async function syncTemuTrackingFromDatabase(options?: {
   const { data, error } = await supabase
     .from("orders")
     .select(
-      "shopify_id, created_at, tags, temu_order_id, tracking_numbers, shipping_carrier, shipping_label_cost, product_cost, revenue, ebay_fee_rate, ebay_ads_fee_rate, ebay_fees_actual, ebay_ads_fee_actual",
+      "shopify_id, created_at, tags, temu_order_id, tracking_numbers, shipping_carrier, shipping_label_cost, product_cost, revenue, refund_amount, ebay_fee_rate, ebay_ads_fee_rate, ebay_fees_actual, ebay_ads_fee_actual",
     )
     .gte("created_at", since)
     .ilike("tags", "%temu%")
@@ -328,6 +329,8 @@ export async function syncTemuTrackingFromDatabase(options?: {
 
       const financials = recomputeFinancials({
         revenue: Number(row.revenue),
+        refundAmount:
+          row.refund_amount == null ? 0 : Number(row.refund_amount),
         productCost:
           row.product_cost == null ? null : Number(row.product_cost),
         shippingLabelCost: nextLabelCost,

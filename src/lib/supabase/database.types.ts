@@ -39,6 +39,8 @@ export type Database = {
           geocoded_at: string | null;
           currency: string;
           revenue: number;
+          refund_amount: number;
+          refunded_at: string | null;
           subtotal: number;
           tax: number;
           shipping_charged: number;
@@ -92,6 +94,8 @@ export type Database = {
           geocoded_at?: string | null;
           currency?: string;
           revenue: number;
+          refund_amount?: number;
+          refunded_at?: string | null;
           subtotal: number;
           tax?: number;
           shipping_charged?: number;

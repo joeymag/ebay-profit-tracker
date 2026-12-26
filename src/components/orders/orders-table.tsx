@@ -32,6 +32,7 @@ import {
   ProductCostCell,
 } from "@/components/orders/missing-value-cell";
 import { getOrderProductDisplay } from "@/lib/orders/product-filter";
+import { orderNetRevenue } from "@/lib/orders/refunds";
 import {
   customerHref,
   encodeCustomerId,
@@ -349,7 +350,10 @@ export function OrdersTable({
                   {order.itemCount}
                 </TableCell>
                 <TableCell className="text-right">
-                  <MoneyCell amount={order.revenue} currency={order.currency} />
+                  <MoneyCell
+                    amount={orderNetRevenue(order)}
+                    currency={order.currency}
+                  />
                 </TableCell>
                 <TableCell className="text-right tabular-nums">
                   <ProductCostCell

@@ -5,8 +5,12 @@ import { ShopifyApiError } from "@/lib/shopify/client";
 import {
   fetchAllShopifyOrders,
   fetchShopifyOrdersUpdatedSince,
+  fetchShopifyRefundedOrders,
 } from "@/lib/shopify/orders";
+import { applyRefundsToStoredOrders } from "@/lib/orders/apply-refunds";
 import { enrichOrdersWithEbayPostageAndTracking } from "@/lib/ebay/ebay-postage-enrichment";
+import { syncEbayRefundsFromApis } from "@/lib/ebay/sync-refunds";
+import { getStoredEbayRefreshToken } from "@/lib/ebay/token-store";
 import { enrichOrdersWithLineItemImages } from "@/lib/shopify/line-item-images";
 import { enrichOrdersWithPostageAndTracking } from "@/lib/shopify/postage-enrichment";
 import { getLastOrderSyncCompletedAt } from "@/lib/shopify/sync-state";
@@ -279,6 +283,40 @@ export async function runOrderSync(
     }
   } catch (error) {
     console.error("[run-order-sync] Temu Shopify dispatch failed:", error);
+  }
+
+  try {
+    const shopifyRefunds = await fetchShopifyRefundedOrders();
+    const shopifyRefundsUpdated =
+      await applyRefundsToStoredOrders(shopifyRefunds);
+    if (shopifyRefundsUpdated > 0) {
+      console.info(
+        "[run-order-sync] Shopify refunds applied:",
+        shopifyRefundsUpdated,
+      );
+    }
+  } catch (error) {
+    console.error("[run-order-sync] Shopify refund sync failed:", error);
+  }
+
+  try {
+    if (await getStoredEbayRefreshToken()) {
+      const refunds = await syncEbayRefundsFromApis({
+        days: mode === "full" ? 365 : 90,
+      });
+      if (refunds.updated > 0) {
+        console.info(
+          "[run-order-sync] eBay refunds applied:",
+          JSON.stringify({
+            updated: refunds.updated,
+            refundedOrders: refunds.refundedOrders,
+            refundTransactions: refunds.refundTransactions,
+          }),
+        );
+      }
+    }
+  } catch (error) {
+    console.error("[run-order-sync] eBay refund sync failed:", error);
   }
 
   const shouldRecalculate =

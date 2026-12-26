@@ -58,6 +58,9 @@ export type StoredOrder = {
   geocodedAt: string | null;
   currency: string;
   revenue: number;
+  /** Amount refunded to the buyer. Profit uses revenue minus this amount. */
+  refundAmount: number;
+  refundedAt: string | null;
   subtotal: number;
   tax: number;
   /** Shipping charged to the customer. */

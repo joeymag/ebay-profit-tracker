@@ -4,6 +4,7 @@ import {
   resolveEbayUsername,
 } from "@/lib/orders/ebay-buyer";
 import { getStoredOrders } from "@/lib/orders/store";
+import { orderNetRevenue } from "@/lib/orders/refunds";
 import type { StoredOrder } from "@/lib/orders/types";
 
 export type CustomerOrderSummary = {
@@ -54,7 +55,7 @@ function toSummary(order: StoredOrder, currentShopifyId: number): CustomerOrderS
     shopifyId: order.shopifyId,
     orderNumber: order.orderNumber,
     createdAt: order.createdAt,
-    revenue: order.revenue,
+    revenue: orderNetRevenue(order),
     currency: order.currency,
     itemCount: order.itemCount,
     profit: order.profit,

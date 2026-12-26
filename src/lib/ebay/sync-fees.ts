@@ -35,6 +35,8 @@ type EbayOrderRow = {
   ebay_order_id: string;
   tags: string | null;
   revenue: number;
+  refund_amount: number;
+  financial_status: string;
   product_cost: number | null;
   product_cost_manual: boolean;
   shipping_label_cost: number | null;
@@ -63,7 +65,7 @@ function buildStoredOrderFromRow(
     orderNumber: "",
     createdAt: syncedAt,
     cancelledAt: null,
-    financialStatus: "paid",
+    financialStatus: row.financial_status || "paid",
     fulfillmentStatus: null,
     tags: row.tags,
     buyerName: null,
@@ -80,6 +82,8 @@ function buildStoredOrderFromRow(
     geocodedAt: null,
     currency: "GBP",
     revenue: Number(row.revenue),
+    refundAmount: row.refund_amount != null ? Number(row.refund_amount) : 0,
+    refundedAt: null,
     subtotal: Number(row.revenue),
     tax: 0,
     shippingCharged: 0,
@@ -132,7 +136,7 @@ export async function syncEbayFeesFromFinancesApi(options?: {
   const { data: rows, error } = await supabase
     .from("orders")
     .select(
-      "shopify_id, ebay_order_id, tags, revenue, product_cost, product_cost_manual, shipping_label_cost, ebay_fee_rate, ebay_ads_fee_rate, ebay_fees_actual",
+      "shopify_id, ebay_order_id, tags, revenue, refund_amount, financial_status, product_cost, product_cost_manual, shipping_label_cost, ebay_fee_rate, ebay_ads_fee_rate, ebay_fees_actual",
     )
     .not("ebay_order_id", "is", null);
 

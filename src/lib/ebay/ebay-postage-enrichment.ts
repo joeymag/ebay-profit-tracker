@@ -317,7 +317,7 @@ export async function syncEbayPostageFromApis(options?: {
   const { data: rows, error } = await supabase
     .from("orders")
     .select(
-      "shopify_id, ebay_order_id, shipping_label_cost, tracking_numbers, shipping_carrier, revenue, product_cost, product_cost_manual, tags, ebay_fee_rate, ebay_ads_fee_rate, ebay_fees_actual, ebay_ads_fee_actual, created_at",
+      "shopify_id, ebay_order_id, shipping_label_cost, tracking_numbers, shipping_carrier, revenue, refund_amount, product_cost, product_cost_manual, tags, ebay_fee_rate, ebay_ads_fee_rate, ebay_fees_actual, ebay_ads_fee_actual, created_at",
     )
     .not("ebay_order_id", "is", null)
     .gte("created_at", cutoff.toISOString())
@@ -334,6 +334,7 @@ export async function syncEbayPostageFromApis(options?: {
     tracking_numbers: string[] | null;
     shipping_carrier: string | null;
     revenue: number;
+    refund_amount: number | null;
     product_cost: number | null;
     product_cost_manual: boolean;
     tags: string | null;
@@ -354,6 +355,7 @@ export async function syncEbayPostageFromApis(options?: {
       tracking_numbers: row.tracking_numbers ?? null,
       shipping_carrier: row.shipping_carrier,
       revenue: Number(row.revenue),
+      refund_amount: row.refund_amount,
       product_cost: row.product_cost,
       product_cost_manual: row.product_cost_manual ?? false,
       tags: row.tags,
@@ -480,6 +482,9 @@ export async function syncEbayPostageFromApis(options?: {
         geocodedAt: null,
         currency: "GBP",
         revenue: Number(row.revenue),
+        refundAmount:
+          row.refund_amount != null ? Number(row.refund_amount) : 0,
+        refundedAt: null,
         subtotal: Number(row.revenue),
         tax: 0,
         shippingCharged: 0,

@@ -5,6 +5,7 @@ import {
   resolveEbayUsername,
 } from "@/lib/orders/ebay-buyer";
 import { isPlaceholderBuyerName } from "@/lib/shopify/buyer-name";
+import { orderNetRevenue } from "@/lib/orders/refunds";
 import type { StoredOrder } from "@/lib/orders/types";
 
 export type CustomerOrderSummary = {
@@ -120,7 +121,7 @@ function toOrderSummary(order: StoredOrder): CustomerOrderSummary {
     shopifyId: order.shopifyId,
     orderNumber: order.orderNumber,
     createdAt: order.createdAt,
-    revenue: order.revenue,
+    revenue: orderNetRevenue(order),
     currency: order.currency,
     itemCount: order.itemCount,
     profit: order.profit,
@@ -151,7 +152,7 @@ function buildCustomerFromOrders(
   )[0]![0];
 
   const currency = latest.currency;
-  const totalSpend = sorted.reduce((sum, order) => sum + order.revenue, 0);
+  const totalSpend = sorted.reduce((sum, order) => sum + orderNetRevenue(order), 0);
   const profits = sorted
     .map((order) => order.profit)
     .filter((value): value is number => value != null);
