@@ -185,8 +185,14 @@ export function sumEbayFeesFromTransactions(
   transactions: EbayTransaction[],
 ): EbayOrderFeeBreakdown {
   const combined = emptyBreakdown();
+  const seen = new Set<string>();
 
-  for (const breakdown of aggregateEbayFeesByOrderId(transactions).values()) {
+  for (const [orderId, breakdown] of aggregateEbayFeesByOrderId(transactions)) {
+    const key = normalizeEbayOrderIdKey(orderId);
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
     combined.total += breakdown.total;
     combined.ads += breakdown.ads;
     combined.selling += breakdown.selling;

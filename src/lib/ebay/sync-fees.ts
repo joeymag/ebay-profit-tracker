@@ -124,29 +124,56 @@ function registerFeeBreakdown(
   }
 }
 
+const MAX_FEE_SYNC_DAYS = 1095;
+const ORDER_PAGE_SIZE = 1000;
+
+async function loadEbayOrderRows(
+  supabase: ReturnType<typeof createSupabaseAdmin>,
+): Promise<EbayOrderRow[]> {
+  const rows: EbayOrderRow[] = [];
+
+  for (let from = 0; from < 50000; from += ORDER_PAGE_SIZE) {
+    const { data, error } = await supabase
+      .from("orders")
+      .select(
+        "shopify_id, ebay_order_id, tags, revenue, refund_amount, financial_status, product_cost, product_cost_manual, shipping_label_cost, ebay_fee_rate, ebay_ads_fee_rate, ebay_fees_actual",
+      )
+      .not("ebay_order_id", "is", null)
+      .range(from, from + ORDER_PAGE_SIZE - 1);
+
+    if (error) {
+      throw new Error(error.message);
+    }
+
+    for (const row of data ?? []) {
+      if (row.ebay_order_id?.trim()) {
+        rows.push(row as EbayOrderRow);
+      }
+    }
+
+    if (!data || data.length < ORDER_PAGE_SIZE) {
+      break;
+    }
+  }
+
+  return rows;
+}
+
 export async function syncEbayFeesFromFinancesApi(options?: {
   days?: number;
+  maxPerOrderLookups?: number;
 }): Promise<SyncEbayFeesResult> {
-  const days = Math.min(Math.max(options?.days ?? 120, 1), 365);
+  const days = Math.min(Math.max(options?.days ?? 120, 1), MAX_FEE_SYNC_DAYS);
+  const maxPerOrderLookups = Math.max(
+    options?.maxPerOrderLookups ?? MAX_PER_ORDER_LOOKUPS,
+    0,
+  );
   const end = new Date();
   const start = new Date(end);
   start.setUTCDate(start.getUTCDate() - days);
 
   const supabase = createSupabaseAdmin();
-  const { data: rows, error } = await supabase
-    .from("orders")
-    .select(
-      "shopify_id, ebay_order_id, tags, revenue, refund_amount, financial_status, product_cost, product_cost_manual, shipping_label_cost, ebay_fee_rate, ebay_ads_fee_rate, ebay_fees_actual",
-    )
-    .not("ebay_order_id", "is", null);
-
-  if (error) {
-    throw new Error(error.message);
-  }
-
-  const ebayOrders = (rows ?? []).filter(
-    (row): row is EbayOrderRow => Boolean(row.ebay_order_id?.trim()),
-  );
+  const ebayOrders = await loadEbayOrderRows(supabase);
 
   const { count: missingEbayOrderIdCount } = await supabase
     .from("orders")
@@ -167,7 +194,7 @@ export async function syncEbayFeesFromFinancesApi(options?: {
       !lookupEbayFeeBreakdown(feesByOrderId, row.ebay_order_id.trim()),
   );
 
-  for (const row of unmatchedRows.slice(0, MAX_PER_ORDER_LOOKUPS)) {
+  for (const row of unmatchedRows.slice(0, maxPerOrderLookups)) {
     const ebayOrderId = row.ebay_order_id.trim();
 
     try {
