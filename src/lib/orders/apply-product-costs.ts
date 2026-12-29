@@ -14,6 +14,7 @@ import type { StoredOrder } from "@/lib/orders/types";
 import { createSupabaseAdmin } from "@/lib/supabase/client";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { fetchTemuSkuUnitCostAliases } from "@/lib/temu/link-temu-products";
+import { attachTemuProfitInputs } from "@/lib/temu/attach-profit-inputs";
 
 async function loadCostCatalogs() {
   const catalogRows = await getProductCatalog();
@@ -37,14 +38,18 @@ export async function applyProductCostsToOrders(
   orders: StoredOrder[],
 ): Promise<StoredOrder[]> {
   const { catalog, postage } = await loadCostCatalogs();
-  return applyCatalogToOrders(orders, catalog, postage).map(withComputedFinancials);
+  const withTemu = await attachTemuProfitInputs(orders);
+  return applyCatalogToOrders(withTemu, catalog, postage).map(withComputedFinancials);
 }
 
 export async function applyProductCostsToOrder(
   order: StoredOrder,
 ): Promise<StoredOrder> {
   const { catalog, postage } = await loadCostCatalogs();
-  return withComputedFinancials(applyCatalogToOrder(order, catalog, postage));
+  const [withTemu] = await attachTemuProfitInputs([order]);
+  return withComputedFinancials(
+    applyCatalogToOrder(withTemu ?? order, catalog, postage),
+  );
 }
 
 export type RecalculateOrderCostsOptions = {
@@ -119,9 +124,11 @@ export async function recalculateAllOrderProductCosts(
     profit: number | null;
   }[] = [];
 
+  const catalogApplied: StoredOrder[] = [];
   for (const row of loadedOrderRows) {
     const items = itemsByOrder.get(row.shopify_id) ?? [];
-    const productCost = applyCatalogToOrder(
+    catalogApplied.push(
+      applyCatalogToOrder(
       {
         shopifyId: row.shopify_id,
         orderNumber: row.order_number,
@@ -181,6 +188,11 @@ export async function recalculateAllOrderProductCosts(
             ? Number(row.temu_adjustment_actual)
             : null,
         temuFeesSyncedAt: row.temu_fees_synced_at ?? null,
+        temuPayoutActual:
+          row.temu_payout_actual != null ? Number(row.temu_payout_actual) : null,
+        temuRefundActual:
+          row.temu_refund_actual != null ? Number(row.temu_refund_actual) : null,
+        temuSettledAt: row.temu_settled_at ?? null,
         productCost:
           row.product_cost_manual && row.product_cost != null
             ? Number(row.product_cost)
@@ -211,14 +223,20 @@ export async function recalculateAllOrderProductCosts(
       },
       catalog,
       postage,
+      ),
     );
+  }
 
+  const attached = await attachTemuProfitInputs(catalogApplied);
+  for (const productCost of attached) {
     const computed = withComputedFinancials(productCost);
+    const source = loadedOrderRows.find((o) => o.shopify_id === productCost.shopifyId);
     updates.push({
-      shopify_id: row.shopify_id,
+      shopify_id: productCost.shopifyId,
       product_cost: computed.productCost,
       shipping_label_cost: computed.shippingLabelCost,
-      fillPostage: row.shipping_label_cost == null && computed.shippingLabelCost != null,
+      fillPostage:
+        source?.shipping_label_cost == null && computed.shippingLabelCost != null,
       cost: computed.cost,
       profit: computed.profit,
     });

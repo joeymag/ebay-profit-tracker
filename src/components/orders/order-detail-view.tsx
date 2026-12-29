@@ -54,6 +54,12 @@ import {
   getProductCostBreakdown,
 } from "@/lib/orders/product-cost-vat";
 import { isOrderCancelled } from "@/lib/orders/order-status";
+import {
+  isSettledTemuProfitOrder,
+  orderDisplayPostage,
+  orderProfitBasisRevenue,
+  temuFeeDisplayNote,
+} from "@/lib/orders/financials";
 import { orderNetRevenue } from "@/lib/orders/refunds";
 import { formatShippingAddressLines, getShippingPhone, phoneTelHref } from "@/lib/orders/shipping-address";
 import type { StoredOrder } from "@/lib/orders/types";
@@ -131,9 +137,15 @@ export function OrderDetailView({
   const hasActualEbayFees =
     isEbay && order.ebayFeesActual != null && order.ebayFeesActual >= 0;
 
+  const settledTemu = isSettledTemuProfitOrder(order);
+  const displayPostage = orderDisplayPostage(order);
   const platformFeeLabel =
     order.platformFee != null && order.platformFee > 0 && !isEbay
-      ? formatAmazonFeeLabel(order.amazonFeesActual != null)
+      ? isTemu
+        ? settledTemu
+          ? `Temu fee (${temuFeeDisplayNote(order)})`
+          : "Temu fee"
+        : formatAmazonFeeLabel(order.amazonFeesActual != null)
       : null;
   const productCostBreakdown = getProductCostBreakdown(order);
   const costsIncomplete = isOrderCostsIncomplete(order);
@@ -538,13 +550,49 @@ export function OrderDetailView({
                   />
                 </>
               ) : null}
+              {settledTemu ? (
+                <>
+                  <DetailRow
+                    label="Settled payout"
+                    value={
+                      order.temuPayoutActual != null
+                        ? formatMoney(order.temuPayoutActual, currency)
+                        : "—"
+                    }
+                    emphasize
+                  />
+                  {(order.temuSettlementRefund ?? order.temuRefundActual ?? 0) >
+                  0 ? (
+                    <DetailRow
+                      label="Settlement refund"
+                      value={formatMoney(
+                        order.temuSettlementRefund ??
+                          order.temuRefundActual ??
+                          0,
+                        currency,
+                      )}
+                    />
+                  ) : null}
+                  <DetailRow
+                    label="Profit basis (payout − settlement refund)"
+                    value={formatMoney(orderProfitBasisRevenue(order), currency)}
+                    emphasize
+                  />
+                </>
+              ) : null}
             </div>
             <div className="divide-y divide-border/60">
               <DetailRow
-                label={usesPostageCostLabel ? "Postage cost" : "Postage label cost"}
+                label={
+                  isTemu
+                    ? "Postage cost (incl VAT)"
+                    : usesPostageCostLabel
+                      ? "Postage cost"
+                      : "Postage label cost"
+                }
                 value={
-                  order.shippingLabelCost != null ? (
-                    formatMoney(order.shippingLabelCost, currency)
+                  displayPostage != null ? (
+                    formatMoney(displayPostage, currency)
                   ) : (
                     "—"
                   )

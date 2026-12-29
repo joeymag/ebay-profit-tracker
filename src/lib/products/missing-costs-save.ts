@@ -13,6 +13,7 @@ import {
 } from "@/lib/products/missing-costs-store";
 import { createSupabaseAdmin } from "@/lib/supabase/client";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
+import { refreshTouchedTemuOrdersByShopifyId } from "@/lib/temu/refresh-order-financials";
 
 export type SaveMissingCostResult = {
   sku: string;
@@ -120,6 +121,7 @@ export async function saveMissingCost(input: {
   );
   const index = buildCatalogSkuIndex(catalog.products, catalog.aliases);
   const fillIds = new Set(preview.fillShopifyIds);
+  const filledShopifyIds: number[] = [];
   let ordersFilled = 0;
 
   for (const order of catalog.orders) {
@@ -173,6 +175,11 @@ export async function saveMissingCost(input: {
       throw new Error(updateError.message);
     }
     ordersFilled += 1;
+    filledShopifyIds.push(order.shopifyId);
+  }
+
+  if (filledShopifyIds.length) {
+    await refreshTouchedTemuOrdersByShopifyId(filledShopifyIds);
   }
 
   return {

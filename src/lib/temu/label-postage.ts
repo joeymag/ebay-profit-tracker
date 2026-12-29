@@ -22,7 +22,7 @@ export type TemuLinkedLabelRow = {
   allocated: Array<{ temuOrderId: string; signedTotal: number }>;
 };
 
-function allocateSignedTotal(
+export function allocateSignedTotal(
   signedTotal: number,
   orderIds: string[],
 ): Array<{ temuOrderId: string; signedTotal: number }> {

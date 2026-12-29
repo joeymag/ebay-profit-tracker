@@ -5,6 +5,7 @@ import { syncTemuTrackingFromDatabase } from "@/lib/temu/temu-tracking-enrichmen
 import { runAutoPipeline } from "@/lib/pipeline/auto-pipeline";
 import { postingSwitchSnapshot } from "@/lib/quickbooks/posting-switches";
 import { syncTemuOrderAmounts } from "@/lib/temu/sync-order-amounts";
+import { refreshTemuOrderFinancials } from "@/lib/temu/refresh-order-financials";
 import { saveEbayTrafficHistory } from "@/lib/ebay/save-traffic";
 import {
   ebayLiveListingsNeedRefresh,
@@ -123,6 +124,13 @@ async function runAutoSync(): Promise<void> {
         quickbooksWrites: pipeline.quickbooksWrites,
       }),
     );
+    if (pipeline.settlement.csvImported) {
+      const refreshed = await refreshTemuOrderFinancials();
+      console.info(
+        "[cron/sync-orders] Temu profit refresh after settlement CSV",
+        JSON.stringify({ refreshed }),
+      );
+    }
   } catch (error) {
     console.error("[cron/sync-orders] auto pipeline failed:", error);
   }

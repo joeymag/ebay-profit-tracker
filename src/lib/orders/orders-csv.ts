@@ -1,5 +1,10 @@
 import { getSalesChannel } from "@/lib/orders/channel";
-import { computeOrderFinancials } from "@/lib/orders/financials";
+import {
+  computeOrderFinancials,
+  isSettledTemuProfitOrder,
+  orderDisplayPostage,
+  orderProfitBasisRevenue,
+} from "@/lib/orders/financials";
 import { computeEbayFees } from "@/lib/orders/platform-fees";
 import {
   effectiveProductCost,
@@ -127,10 +132,14 @@ function buildOrderRow(
     formatCsvNumber(unitExVat),
     formatCsvNumber(unitInclVat),
     formatCsvNumber(lineCost),
-    formatCsvNumber(order.revenue),
+    formatCsvNumber(
+      isSettledTemuProfitOrder(order)
+        ? orderProfitBasisRevenue(order)
+        : order.revenue,
+    ),
     formatCsvNumber(productBreakdown.exVat),
     formatCsvNumber(productBreakdown.inclVat),
-    formatCsvNumber(order.shippingLabelCost),
+    formatCsvNumber(orderDisplayPostage(order)),
     formatCsvNumber(ebayFees.selling),
     formatCsvNumber(ebayFees.ads),
     formatCsvNumber(platformFee),

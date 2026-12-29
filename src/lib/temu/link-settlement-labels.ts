@@ -1,4 +1,5 @@
 import { createSupabaseAdmin } from "@/lib/supabase/client";
+import { refreshTemuOrderFinancials } from "@/lib/temu/refresh-order-financials";
 
 type LabelRow = {
   id: number;
@@ -82,6 +83,8 @@ export async function linkTemuSettlementLabels(): Promise<{
     if (row.transaction_type === "Shipping label purchase") linkedPurchases += 1;
     else linkedAdjustments += 1;
   }
+
+  await refreshTemuOrderFinancials();
 
   return {
     linkedPurchases,

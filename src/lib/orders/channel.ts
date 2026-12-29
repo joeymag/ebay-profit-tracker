@@ -1,6 +1,9 @@
 import type { StoredOrder } from "@/lib/orders/types";
 import { effectiveProductCost } from "@/lib/orders/product-cost-vat";
-import { orderNetRevenue } from "@/lib/orders/refunds";
+import {
+  orderDisplayPostage,
+  orderProfitBasisRevenue,
+} from "@/lib/orders/financials";
 
 export type SalesChannel = "Amazon" | "eBay" | "Temu" | "Other";
 
@@ -103,9 +106,9 @@ export function aggregateChannelStats(orders: StoredOrder[]): ChannelStats[] {
     const channel = getSalesChannel(order.tags);
     const stats = byChannel.get(channel)!;
     stats.orders += 1;
-    stats.revenue += orderNetRevenue(order);
+    stats.revenue += orderProfitBasisRevenue(order);
     stats.productCost += effectiveProductCost(order.productCost, order.tags) ?? 0;
-    stats.postageCost += order.shippingLabelCost ?? 0;
+    stats.postageCost += orderDisplayPostage(order) ?? 0;
     stats.platformFee += order.platformFee ?? 0;
     if (order.profit != null && order.cost != null) {
       stats.totalCost += order.cost;
@@ -115,7 +118,8 @@ export function aggregateChannelStats(orders: StoredOrder[]): ChannelStats[] {
     if (order.productCost != null && order.productCost > 0) {
       stats.ordersWithProductCost += 1;
     }
-    if (order.shippingLabelCost != null && order.shippingLabelCost > 0) {
+    const postage = orderDisplayPostage(order);
+    if (postage != null && postage > 0) {
       stats.ordersWithPostage += 1;
     }
   }

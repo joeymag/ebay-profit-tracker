@@ -2,6 +2,7 @@ import { createSupabaseAdmin } from "@/lib/supabase/client";
 import type { Database } from "@/lib/supabase/database.types";
 import { fetchTemuOrderAmount, temuFeeFromBuyerAndPayout } from "@/lib/temu/order-amounts";
 import { roundTemuMoney } from "@/lib/temu/money";
+import { refreshTouchedTemuOrdersByShopifyId } from "@/lib/temu/refresh-order-financials";
 import { getStoredTemuCredentials } from "@/lib/temu/token-store";
 
 const RETRY_MS = 6 * 60 * 60 * 1000;
@@ -96,6 +97,7 @@ export async function syncTemuOrderAmounts(options?: {
 
   const now = Date.now();
   const limit = options?.limit ?? rows.length;
+  const touchedShopifyIds: number[] = [];
   for (const row of rows) {
     if (result.lookedUp >= limit) break;
     const temuOrderId = row.temu_order_id?.trim();
@@ -212,6 +214,7 @@ export async function syncTemuOrderAmounts(options?: {
         .is("amazon_order_id", null);
       if (error) throw new Error(error.message);
       result.updated += 1;
+      touchedShopifyIds.push(row.shopify_id);
     } catch (error) {
       result.failed += 1;
       const message =
@@ -225,6 +228,10 @@ export async function syncTemuOrderAmounts(options?: {
         .eq("shopify_id", row.shopify_id)
         .eq("temu_order_id", temuOrderId);
     }
+  }
+
+  if (touchedShopifyIds.length) {
+    await refreshTouchedTemuOrdersByShopifyId(touchedShopifyIds);
   }
 
   return result;

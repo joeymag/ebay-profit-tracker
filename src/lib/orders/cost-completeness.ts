@@ -1,5 +1,9 @@
 import { getSalesChannel } from "@/lib/orders/channel";
 import type { StoredOrder } from "@/lib/orders/types";
+import {
+  isTemuProfitFixOrder,
+  resolveTemuProfitPostage,
+} from "@/lib/temu/profit-postage";
 
 export type CostCompletenessInput = Pick<
   StoredOrder,
@@ -16,6 +20,13 @@ export type CostCompletenessInput = Pick<
   temuAdjustmentActual?: number | null;
   /** When omitted, missing eBay order ID is not reported (e.g. pricing helpers). */
   ebayOrderId?: string | null;
+  createdAt?: string | null;
+  orderNumber?: string | null;
+  temuOrderId?: string | null;
+  temuSettledAt?: string | null;
+  temuSettlementPaymentExists?: boolean | null;
+  temuLabelSignedTotals?: number[] | null;
+  temuPostageGross?: number | null;
 };
 
 export type OrderCostFieldStatus = {
@@ -26,6 +37,16 @@ export type OrderCostFieldStatus = {
   ebayFeeMissing: boolean;
   ebayAdsFeeMissing: boolean;
 };
+
+function postageMissingForOrder(order: CostCompletenessInput): boolean {
+  if (!isTemuProfitFixOrder(order)) {
+    return order.shippingLabelCost == null;
+  }
+  if (order.temuPostageGross != null) {
+    return false;
+  }
+  return resolveTemuProfitPostage(order).postageGross == null;
+}
 
 export function getOrderCostFieldStatus(
   order: CostCompletenessInput,
@@ -42,7 +63,7 @@ export function getOrderCostFieldStatus(
     isEbay,
     ebayOrderIdMissing,
     productCostMissing: order.productCost == null,
-    postageMissing: order.shippingLabelCost == null,
+    postageMissing: postageMissingForOrder(order),
     ebayFeeMissing: isEbay && !ebayOrderIdMissing && !hasActualEbayFees,
     ebayAdsFeeMissing: false,
   };

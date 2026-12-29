@@ -1,3 +1,4 @@
+import { orderDisplayPostage } from "@/lib/orders/financials";
 import type { StoredOrder } from "@/lib/orders/types";
 
 export type CarrierBucket = "Royal Mail" | "Evri" | "Other" | "Unknown";
@@ -60,8 +61,9 @@ export function aggregateCarrierPostageStats(
 
     const stats = byCarrier.get(bucket)!;
     stats.parcels += 1;
-    if (order.shippingLabelCost != null && order.shippingLabelCost > 0) {
-      stats.spend += order.shippingLabelCost;
+    const postage = orderDisplayPostage(order);
+    if (postage != null && postage > 0) {
+      stats.spend += postage;
       stats.ordersWithCost += 1;
     }
   }

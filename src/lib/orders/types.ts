@@ -94,6 +94,23 @@ export type StoredOrder = {
   temuAdjustmentActual: number | null;
   /** When Temu fees were last synced from the Temu API. */
   temuFeesSyncedAt: string | null;
+  /** Settled Temu Order Payment total, already net of the Temu fee. */
+  temuPayoutActual?: number | null;
+  /** Settled Temu refund from finance Refund rows, stored as a positive amount. */
+  temuRefundActual?: number | null;
+  /** Set when a settled Temu Order Payment has been imported. */
+  temuSettledAt?: string | null;
+  /** True when a settled Order Payment row exists for this Temu order. */
+  temuSettlementPaymentExists?: boolean | null;
+  /** Sum of settlement Refund rows as a positive amount. */
+  temuSettlementRefund?: number | null;
+  /** Signed Temu label purchase/adjustment totals linked by csv_order_id. */
+  temuLabelSignedTotals?: number[] | null;
+  /** VAT-inclusive postage used for Temu profit. Does not replace shippingLabelCost. */
+  temuPostageGross?: number | null;
+  temuPostageSource?: string | null;
+  temuPostageReason?: string | null;
+  temuPostageUnclassified?: boolean | null;
   /** Product/unit cost (ex-VAT from catalog or manual entry). */
   productCost: number | null;
   /** When true, product cost was set manually and should not be overwritten by catalog. */

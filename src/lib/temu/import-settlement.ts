@@ -7,6 +7,7 @@ import {
   type TemuSettlementCsvRow,
 } from "@/lib/temu/settlement-csv";
 import { roundTemuMoney } from "@/lib/temu/money";
+import { refreshTouchedTemuOrdersByShopifyId } from "@/lib/temu/refresh-order-financials";
 
 type OrderMatch = {
   shopify_id: number;
@@ -106,6 +107,7 @@ export async function importTemuSettlementCsv(options: {
 
   const unmatchedPayments: string[] = [];
   const unmatchedRefunds: string[] = [];
+  const touchedShopifyIds: number[] = [];
   let paymentsMatched = 0;
   let refundsMatched = 0;
 
@@ -119,6 +121,7 @@ export async function importTemuSettlementCsv(options: {
       continue;
     }
     paymentsMatched += 1;
+    touchedShopifyIds.push(match.shopify_id);
     const patch: Database["public"]["Tables"]["orders"]["Update"] = {
       temu_payout_actual: payment.total,
       temu_settled_at: `${payment.txnDate}T00:00:00.000Z`,
@@ -138,6 +141,7 @@ export async function importTemuSettlementCsv(options: {
       continue;
     }
     refundsMatched += 1;
+    touchedShopifyIds.push(match.shopify_id);
     const patch: Database["public"]["Tables"]["orders"]["Update"] = {
       temu_refund_actual: roundTemuMoney(Math.abs(refund.total)),
     };
@@ -155,6 +159,8 @@ export async function importTemuSettlementCsv(options: {
   const labels = rows.filter((row) =>
     /shipping label/i.test(row.transactionType),
   );
+
+  await refreshTouchedTemuOrdersByShopifyId(touchedShopifyIds);
 
   return {
     rowsParsed: rows.length,

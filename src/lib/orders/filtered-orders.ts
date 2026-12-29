@@ -28,7 +28,11 @@ import {
   formatProductFilterLabel,
   parseProductFilter,
 } from "@/lib/orders/product-filter";
-import { orderNetRevenue } from "@/lib/orders/refunds";
+import {
+  isSettledTemuProfitOrder,
+  orderDisplayPostage,
+  orderProfitBasisRevenue,
+} from "@/lib/orders/financials";
 import { getStoredOrders } from "@/lib/orders/store";
 
 export async function getStoredOrdersForRange(searchParams?: {
@@ -105,13 +109,13 @@ export function summarizeOrders(
   currency: string,
   range: DateRangeKey,
 ) {
-  const revenue = orders.reduce((sum, o) => sum + orderNetRevenue(o), 0);
+  const revenue = orders.reduce((sum, o) => sum + orderProfitBasisRevenue(o), 0);
   const productCost = orders.reduce(
     (sum, o) => sum + (effectiveProductCost(o.productCost, o.tags) ?? 0),
     0,
   );
   const postageCost = orders.reduce(
-    (sum, o) => sum + (o.shippingLabelCost ?? 0),
+    (sum, o) => sum + (orderDisplayPostage(o) ?? 0),
     0,
   );
   const platformFee = orders.reduce(
@@ -139,17 +143,19 @@ export function summarizeOrders(
   );
   const totalCost = orderCosts;
   const profit = orders.reduce((sum, o) => sum + (o.profit ?? 0), 0);
-  const ordersWithPostage = orders.filter(
-    (o) => o.shippingLabelCost != null && o.shippingLabelCost > 0,
-  ).length;
+  const ordersWithPostage = orders.filter((o) => {
+    const postage = orderDisplayPostage(o);
+    return postage != null && postage > 0;
+  }).length;
   const ordersWithProductCost = orders.filter(
     (o) => o.productCost != null && o.productCost > 0,
   ).length;
   const ordersWithProfit = orders.filter((o) => o.profit != null).length;
   const ordersMissingProductCost = orders.length - ordersWithProductCost;
-  const ordersMissingPostage = orders.filter(
-    (o) => o.shippingLabelCost == null || o.shippingLabelCost === 0,
-  ).length;
+  const ordersMissingPostage = orders.filter((o) => {
+    const postage = orderDisplayPostage(o);
+    return postage == null || postage === 0;
+  }).length;
   const marginPercent =
     revenue > 0 && ordersWithProfit > 0
       ? (profit / revenue) * 100

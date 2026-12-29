@@ -1,6 +1,7 @@
 import { roundMoney } from "@/lib/quickbooks/money";
 import { createSupabaseAdmin } from "@/lib/supabase/client";
 import { postageByOrderFromReportLabels } from "@/lib/temu/label-postage";
+import { refreshTemuOrderFinancials } from "@/lib/temu/refresh-order-financials";
 import {
   aggregateTemuReportsPayments,
   isTemuLabelTransaction,
@@ -279,6 +280,13 @@ export async function loadTemuSettlementReport(options: {
     if (error) throw new Error(error.message);
     labelsUpserted += data?.length ?? chunk.length;
   }
+
+  await refreshTemuOrderFinancials({
+    temuOrderIds: [
+      ...payments.keys(),
+      ...labels.keys(),
+    ],
+  });
 
   const discountOrders = [...payments.values()].filter(
     (row) => row.platform_discount !== 0,

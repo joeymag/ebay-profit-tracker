@@ -2,6 +2,7 @@ import { getSalesChannel } from "@/lib/orders/channel";
 import { withComputedFinancials } from "@/lib/orders/financials";
 import type { StoredOrder } from "@/lib/orders/types";
 import { TemuApiError } from "@/lib/temu/client";
+import { refreshTouchedTemuOrdersByShopifyId } from "@/lib/temu/refresh-order-financials";
 import { fetchTemuShipmentTracking } from "@/lib/temu/shipment-tracking";
 import { getStoredTemuCredentials } from "@/lib/temu/token-store";
 import { parseTemuOrderIdFromTags } from "@/lib/shopify/temu-note-attributes";
@@ -69,22 +70,9 @@ function mergeTracking(existing: string[], incoming: string[]): string[] {
 }
 
 function recomputeFinancials(
-  order: Pick<
-    StoredOrder,
-    | "revenue"
-    | "refundAmount"
-    | "productCost"
-    | "shippingLabelCost"
-    | "tags"
-    | "ebayFeeRate"
-    | "ebayAdsFeeRate"
-    | "ebayFeesActual"
-    | "ebayAdsFeeActual"
-  >,
+  order: StoredOrder,
 ): Pick<StoredOrder, "platformFee" | "cost" | "profit"> {
-  return withComputedFinancials({
-    ...(order as StoredOrder),
-  });
+  return withComputedFinancials(order);
 }
 
 /**
@@ -252,7 +240,7 @@ export async function syncTemuTrackingFromDatabase(options?: {
   const { data, error } = await supabase
     .from("orders")
     .select(
-      "shopify_id, created_at, tags, temu_order_id, tracking_numbers, shipping_carrier, shipping_label_cost, product_cost, revenue, refund_amount, ebay_fee_rate, ebay_ads_fee_rate, ebay_fees_actual, ebay_ads_fee_actual",
+      "shopify_id, order_number, created_at, tags, temu_order_id, tracking_numbers, shipping_carrier, shipping_label_cost, product_cost, revenue, refund_amount, ebay_fee_rate, ebay_ads_fee_rate, ebay_fees_actual, ebay_ads_fee_actual, temu_fees_actual, temu_adjustment_actual, temu_payout_actual, temu_refund_actual, temu_settled_at",
     )
     .gte("created_at", since)
     .ilike("tags", "%temu%")
@@ -288,6 +276,7 @@ export async function syncTemuTrackingFromDatabase(options?: {
   let trackingUpdated = 0;
   let labelCostUpdated = 0;
   let lookups = 0;
+  const touchedShopifyIds: number[] = [];
 
   for (const row of candidates) {
     if (lookups >= maxLookups) break;
@@ -327,26 +316,6 @@ export async function syncTemuTrackingFromDatabase(options?: {
         continue;
       }
 
-      const financials = recomputeFinancials({
-        revenue: Number(row.revenue),
-        refundAmount:
-          row.refund_amount == null ? 0 : Number(row.refund_amount),
-        productCost:
-          row.product_cost == null ? null : Number(row.product_cost),
-        shippingLabelCost: nextLabelCost,
-        tags: row.tags,
-        ebayFeeRate:
-          row.ebay_fee_rate == null ? null : Number(row.ebay_fee_rate),
-        ebayAdsFeeRate:
-          row.ebay_ads_fee_rate == null ? null : Number(row.ebay_ads_fee_rate),
-        ebayFeesActual:
-          row.ebay_fees_actual == null ? null : Number(row.ebay_fees_actual),
-        ebayAdsFeeActual:
-          row.ebay_ads_fee_actual == null
-            ? null
-            : Number(row.ebay_ads_fee_actual),
-      });
-
       await supabase
         .from("orders")
         .update({
@@ -354,11 +323,10 @@ export async function syncTemuTrackingFromDatabase(options?: {
           tracking_numbers: nextNumbers,
           shipping_carrier: shipment.carrier || row.shipping_carrier,
           ...(labelChanged ? { shipping_label_cost: nextLabelCost } : {}),
-          cost: financials.cost,
-          profit: financials.profit,
         })
         .eq("shopify_id", row.shopify_id);
 
+      touchedShopifyIds.push(row.shopify_id);
       if (trackingChanged) trackingUpdated += 1;
       if (labelChanged) labelCostUpdated += 1;
     } catch (err) {
@@ -367,6 +335,10 @@ export async function syncTemuTrackingFromDatabase(options?: {
       }
     }
     if (lookups < maxLookups) await sleep(LOOKUP_DELAY_MS);
+  }
+
+  if (touchedShopifyIds.length) {
+    await refreshTouchedTemuOrdersByShopifyId(touchedShopifyIds);
   }
 
   return {

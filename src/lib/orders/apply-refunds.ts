@@ -4,6 +4,7 @@ import { getOrderFromSupabase } from "@/lib/orders/supabase-store";
 import type { StoredOrder } from "@/lib/orders/types";
 import { createSupabaseAdmin } from "@/lib/supabase/client";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
+import { refreshTouchedTemuOrdersByShopifyId } from "@/lib/temu/refresh-order-financials";
 
 export async function applyRefundsToStoredOrders(
   refundedOrders: StoredOrder[],
@@ -67,6 +68,9 @@ export async function applyRefundsToStoredOrders(
       throw new Error(error.message);
     }
     updated += 1;
+    if (existing.tags?.toLowerCase().includes("temu")) {
+      await refreshTouchedTemuOrdersByShopifyId([existing.shopifyId]);
+    }
   }
 
   return updated;

@@ -32,7 +32,10 @@ import {
   ProductCostCell,
 } from "@/components/orders/missing-value-cell";
 import { getOrderProductDisplay } from "@/lib/orders/product-filter";
-import { orderNetRevenue } from "@/lib/orders/refunds";
+import {
+  orderDisplayPostage,
+  orderProfitBasisRevenue,
+} from "@/lib/orders/financials";
 import {
   customerHref,
   encodeCustomerId,
@@ -351,7 +354,7 @@ export function OrdersTable({
                 </TableCell>
                 <TableCell className="text-right">
                   <MoneyCell
-                    amount={orderNetRevenue(order)}
+                    amount={orderProfitBasisRevenue(order)}
                     currency={order.currency}
                   />
                 </TableCell>
@@ -364,7 +367,7 @@ export function OrdersTable({
                 </TableCell>
                 <TableCell className="text-right tabular-nums">
                   <ProductCostCell
-                    amount={order.shippingLabelCost}
+                    amount={orderDisplayPostage(order)}
                     currency={order.currency}
                     missing={costStatus.postageMissing}
                   />
