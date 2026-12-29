@@ -1,5 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 
+import { wrapSupabaseClientForLocalPreview } from "@/lib/local-preview/write-guard";
 import { getSupabaseServerKey } from "@/lib/supabase/config";
 import type { Database } from "@/lib/supabase/database.types";
 
@@ -13,7 +14,9 @@ export function createSupabaseAdmin() {
     );
   }
 
-  return createClient<Database>(url, key, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
+  return wrapSupabaseClientForLocalPreview(
+    createClient<Database>(url, key, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    }),
+  );
 }

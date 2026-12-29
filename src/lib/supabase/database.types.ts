@@ -224,6 +224,7 @@ export type Database = {
           temu_sku: string | null;
           temu_price: number | null;
           temu_price_currency: string | null;
+          supplier_code?: string | null;
           updated_at: string;
         };
         Insert: {
@@ -236,6 +237,7 @@ export type Database = {
           temu_sku?: string | null;
           temu_price?: number | null;
           temu_price_currency?: string | null;
+          supplier_code?: string | null;
           updated_at?: string;
         };
         Update: Partial<Database["public"]["Tables"]["products"]["Insert"]>;

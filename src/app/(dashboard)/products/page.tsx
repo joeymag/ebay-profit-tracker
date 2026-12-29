@@ -1,9 +1,12 @@
+import Link from "next/link";
+
 import { DashboardHeader } from "@/components/layout/dashboard-header";
 import { LineItemImage } from "@/components/orders/line-item-image";
 import { ProductSearchFilterBar } from "@/components/filters/product-search-filter-bar";
 import { BackfillMarkupCostsButton } from "@/components/products/backfill-markup-costs-button";
 import { ImportTemuListingsButton } from "@/components/products/import-temu-listings-button";
 import { LinkTemuProductsButton } from "@/components/products/link-temu-products-button";
+import { MissingCostsPanel } from "@/components/products/missing-costs-panel";
 import {
   MarkupFilterBar,
   type MarkupFilter,
@@ -37,15 +40,47 @@ import {
   type ProductMarkupSummary,
 } from "@/lib/products/markup";
 import { filterProductsBySearch } from "@/lib/products/search";
+import { isLocalPreviewWriteBlocked } from "@/lib/local-preview/write-guard";
+import { listMissingCostRows } from "@/lib/products/missing-costs-store";
 import { getProducts, syncProductsFromShopify } from "@/lib/products/store";
 import type { Product } from "@/lib/products/types";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
+import { cn } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
 type ProductsPageProps = {
-  searchParams: Promise<{ q?: string; markup?: string }>;
+  searchParams: Promise<{ q?: string; markup?: string; view?: string }>;
 };
+
+function ProductsViewTabs({ active }: { active: "catalog" | "missing-costs" }) {
+  return (
+    <div className="flex flex-wrap gap-2">
+      <Link
+        href="/products"
+        className={cn(
+          "rounded-lg border px-3 py-1.5 text-sm transition-colors",
+          active === "catalog"
+            ? "border-primary bg-primary/10 text-foreground"
+            : "border-border/70 text-muted-foreground hover:bg-muted/50",
+        )}
+      >
+        Catalog
+      </Link>
+      <Link
+        href="/products?view=missing-costs"
+        className={cn(
+          "rounded-lg border px-3 py-1.5 text-sm transition-colors",
+          active === "missing-costs"
+            ? "border-primary bg-primary/10 text-foreground"
+            : "border-border/70 text-muted-foreground hover:bg-muted/50",
+        )}
+      >
+        Missing costs
+      </Link>
+    </div>
+  );
+}
 
 type ProductWithMarkup = Product & {
   markup: ProductMarkupSummary;
@@ -101,10 +136,42 @@ export default async function ProductsPage({ searchParams }: ProductsPageProps) 
   const params = await searchParams;
   const searchQuery = params.q?.trim() ?? "";
   const markupFilter = parseMarkupFilter(params.markup);
+  const view = params.view === "missing-costs" ? "missing-costs" : "catalog";
   const configured = isSupabaseConfigured();
+  const writesBlocked = isLocalPreviewWriteBlocked();
+
+  if (view === "missing-costs") {
+    const missing = configured
+      ? await listMissingCostRows()
+      : { rows: [], supplierCodeAvailable: false };
+
+    return (
+      <>
+        <DashboardHeader
+          title="Products"
+          description="Missing costs — enter the cost per pack sold, before VAT"
+        />
+        <div className="flex flex-1 flex-col gap-6 p-5 md:p-10">
+          <ProductsViewTabs active="missing-costs" />
+          {!configured ? (
+            <p className="text-muted-foreground">
+              Add Supabase env vars to use the products catalog.
+            </p>
+          ) : (
+            <MissingCostsPanel
+              initialRows={missing.rows}
+              supplierCodeAvailable={missing.supplierCodeAvailable}
+              writesBlocked={writesBlocked}
+            />
+          )}
+        </div>
+      </>
+    );
+  }
+
   let products = configured ? await getProducts() : [];
 
-  if (configured && products.length === 0) {
+  if (configured && products.length === 0 && !writesBlocked) {
     await syncProductsFromShopify();
     products = await getProducts();
   }
@@ -148,6 +215,7 @@ export default async function ProductsPage({ searchParams }: ProductsPageProps) 
         description={`Unit costs vs sell prices — target ${targetPercent}% markup on cost`}
       />
       <div className="flex flex-1 flex-col gap-6 p-5 md:p-10">
+        <ProductsViewTabs active="catalog" />
         {!configured ? (
           <Card className="surface-card">
             <CardHeader>
