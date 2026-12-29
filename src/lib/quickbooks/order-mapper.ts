@@ -17,7 +17,10 @@ import {
   roundMoney,
   splitInclusiveStandardVat,
 } from "@/lib/quickbooks/money";
-import { isPreIncorporationOrder } from "@/lib/pipeline/hold-rules";
+import {
+  isEbayRefundReversalHold,
+  isPreIncorporationOrder,
+} from "@/lib/pipeline/hold-rules";
 
 export type SourceOrder = {
   shopifyId: number;
@@ -636,6 +639,15 @@ export function mapOrderToJournal(
   ) {
     holdReasons.push(
       "Cancelled or refunded order has no original posted sale to reverse.",
+    );
+  }
+  if (
+    channel === "ebay" &&
+    entryKind === "reversal" &&
+    isEbayRefundReversalHold(order.ebayOrderId)
+  ) {
+    holdReasons.push(
+      "This eBay order was posted net of a refund, so the automatic reversal is held for manual review.",
     );
   }
 

@@ -29,3 +29,21 @@ export function isShopifyTemuDuplicate(input: {
   if (!SHOPIFY_TEMU_DUPLICATE_ORDER_NUMBERS.has(orderNumber)) return false;
   return !input.temuOrderId?.trim();
 }
+
+export const EBAY_REFUND_REVERSAL_HOLD_ORDER_IDS = new Set([
+  "27-15099-28858",
+  "09-15153-88878",
+  "17-15162-35129",
+  "05-15207-08393",
+  "25-15297-95758",
+  "03-15351-44022",
+  "14-15390-40399",
+  "14-15398-67906",
+  "07-15440-11524",
+  "06-15517-30320",
+]);
+
+export function isEbayRefundReversalHold(ebayOrderId?: string | null): boolean {
+  const id = ebayOrderId?.trim() ?? "";
+  return Boolean(id) && EBAY_REFUND_REVERSAL_HOLD_ORDER_IDS.has(id);
+}
