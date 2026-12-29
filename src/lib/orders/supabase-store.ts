@@ -28,6 +28,80 @@ type LineItemInsert = Database["public"]["Tables"]["order_line_items"]["Insert"]
 type LineItemRow = Database["public"]["Tables"]["order_line_items"]["Row"];
 
 const BATCH_SIZE = 100;
+const EXISTING_ORDER_PAGE_SIZE = 1000;
+const EXISTING_ORDER_COLUMNS =
+  "shopify_id, buyer_name, ebay_username, ebay_order_id, amazon_order_id, temu_order_id, amazon_deliver_by_at, ebay_deliver_by_at, ebay_fees_actual, ebay_ads_fee_actual, ebay_fees_synced_at, amazon_fees_actual, amazon_ads_fee_actual, amazon_fees_synced_at, temu_fees_actual, temu_adjustment_actual, temu_fees_synced_at, product_cost, product_cost_manual, shipping_label_cost, shipping_label_gid, ebay_fee_rate, ebay_ads_fee_rate, shipping_address1, shipping_address2, shipping_city, shipping_province, shipping_zip, shipping_country, shipping_country_code, shipping_phone, latitude, longitude, geocode_region, geocoded_at, revenue, subtotal, tax, shipping_charged, tags, tracking_numbers, shipping_carrier, financial_status, refund_amount, refunded_at";
+
+async function fetchExistingOrderRows(
+  supabase: ReturnType<typeof createSupabaseAdmin>,
+) {
+  const rows: Array<
+    Pick<
+      Database["public"]["Tables"]["orders"]["Row"],
+      | "shopify_id"
+      | "buyer_name"
+      | "ebay_username"
+      | "ebay_order_id"
+      | "amazon_order_id"
+      | "temu_order_id"
+      | "amazon_deliver_by_at"
+      | "ebay_deliver_by_at"
+      | "ebay_fees_actual"
+      | "ebay_ads_fee_actual"
+      | "ebay_fees_synced_at"
+      | "amazon_fees_actual"
+      | "amazon_ads_fee_actual"
+      | "amazon_fees_synced_at"
+      | "temu_fees_actual"
+      | "temu_adjustment_actual"
+      | "temu_fees_synced_at"
+      | "product_cost"
+      | "product_cost_manual"
+      | "shipping_label_cost"
+      | "shipping_label_gid"
+      | "ebay_fee_rate"
+      | "ebay_ads_fee_rate"
+      | "shipping_address1"
+      | "shipping_address2"
+      | "shipping_city"
+      | "shipping_province"
+      | "shipping_zip"
+      | "shipping_country"
+      | "shipping_country_code"
+      | "shipping_phone"
+      | "latitude"
+      | "longitude"
+      | "geocode_region"
+      | "geocoded_at"
+      | "revenue"
+      | "subtotal"
+      | "tax"
+      | "shipping_charged"
+      | "tags"
+      | "tracking_numbers"
+      | "shipping_carrier"
+      | "financial_status"
+      | "refund_amount"
+      | "refunded_at"
+    >
+  > = [];
+
+  for (let from = 0; from < 50000; from += EXISTING_ORDER_PAGE_SIZE) {
+    const { data, error } = await supabase
+      .from("orders")
+      .select(EXISTING_ORDER_COLUMNS)
+      .order("shopify_id", { ascending: true })
+      .range(from, from + EXISTING_ORDER_PAGE_SIZE - 1);
+    if (error) {
+      throw new Error(error.message);
+    }
+    const page = data ?? [];
+    rows.push(...page);
+    if (page.length < EXISTING_ORDER_PAGE_SIZE) break;
+  }
+
+  return rows;
+}
 
 function orderToRow(order: StoredOrder, syncedAt: string): OrderRow {
   return {
@@ -64,6 +138,12 @@ function orderToRow(order: StoredOrder, syncedAt: string): OrderRow {
     ebay_fees_actual: order.ebayFeesActual,
     ebay_ads_fee_actual: order.ebayAdsFeeActual,
     ebay_fees_synced_at: order.ebayFeesSyncedAt,
+    amazon_fees_actual: order.amazonFeesActual,
+    amazon_ads_fee_actual: order.amazonAdsFeeActual,
+    amazon_fees_synced_at: order.amazonFeesSyncedAt,
+    temu_fees_actual: order.temuFeesActual,
+    temu_adjustment_actual: order.temuAdjustmentActual,
+    temu_fees_synced_at: order.temuFeesSyncedAt,
     product_cost: order.productCost,
     product_cost_manual: order.productCostManual,
     shipping_service: order.shippingService,
@@ -128,6 +208,20 @@ function rowToOrder(
     ebayAdsFeeActual:
       row.ebay_ads_fee_actual != null ? Number(row.ebay_ads_fee_actual) : null,
     ebayFeesSyncedAt: row.ebay_fees_synced_at ?? null,
+    amazonFeesActual:
+      row.amazon_fees_actual != null ? Number(row.amazon_fees_actual) : null,
+    amazonAdsFeeActual:
+      row.amazon_ads_fee_actual != null
+        ? Number(row.amazon_ads_fee_actual)
+        : null,
+    amazonFeesSyncedAt: row.amazon_fees_synced_at ?? null,
+    temuFeesActual:
+      row.temu_fees_actual != null ? Number(row.temu_fees_actual) : null,
+    temuAdjustmentActual:
+      row.temu_adjustment_actual != null
+        ? Number(row.temu_adjustment_actual)
+        : null,
+    temuFeesSyncedAt: row.temu_fees_synced_at ?? null,
     productCost: row.product_cost != null ? Number(row.product_cost) : null,
     productCostManual: row.product_cost_manual ?? false,
     shippingService: row.shipping_service,
@@ -198,14 +292,23 @@ export async function loadOrdersForSkuDefaults(): Promise<SkuDefaultSourceOrder[
 
 export async function getOrdersFromSupabase(): Promise<OrdersDatabase> {
   const supabase = createSupabaseAdmin();
+  const orders: Database["public"]["Tables"]["orders"]["Row"][] = [];
+  const pageSize = 1000;
 
-  const { data: orders, error: ordersError } = await supabase
-    .from("orders")
-    .select("*")
-    .order("created_at", { ascending: false });
+  for (let from = 0; from < 50000; from += pageSize) {
+    const { data, error: ordersError } = await supabase
+      .from("orders")
+      .select("*")
+      .order("created_at", { ascending: false })
+      .range(from, from + pageSize - 1);
 
-  if (ordersError) {
-    throw new Error(ordersError.message);
+    if (ordersError) {
+      throw new Error(ordersError.message);
+    }
+
+    const page = data ?? [];
+    orders.push(...page);
+    if (page.length < pageSize) break;
   }
 
   if (!orders?.length) {
@@ -298,19 +401,31 @@ export async function saveOrdersToSupabase(
     (order) => !deletedIds.has(order.shopifyId),
   );
 
-  const { data: existingRows } = await supabase
-    .from("orders")
-    .select(
-      "shopify_id, buyer_name, ebay_username, ebay_order_id, amazon_order_id, temu_order_id, amazon_deliver_by_at, ebay_deliver_by_at, ebay_fees_actual, ebay_ads_fee_actual, ebay_fees_synced_at, product_cost, product_cost_manual, shipping_label_cost, shipping_label_gid, ebay_fee_rate, ebay_ads_fee_rate, shipping_address1, shipping_address2, shipping_city, shipping_province, shipping_zip, shipping_country, shipping_country_code, shipping_phone, latitude, longitude, geocode_region, geocoded_at, revenue, subtotal, tax, shipping_charged, tags, tracking_numbers, shipping_carrier, financial_status, refund_amount, refunded_at",
-    );
+
+  const existingRows = await fetchExistingOrderRows(supabase);
 
   const existingById = new Map(
-    (existingRows ?? []).map((r) => [r.shopify_id, r]),
+    existingRows.map((r) => [r.shopify_id, r]),
   );
+  const existingAmazonIds = new Set(
+    existingRows
+      .map((row) => row.amazon_order_id?.trim())
+      .filter((id): id is string => Boolean(id)),
+  );
+  const seenIncomingAmazonIds = new Set<string>();
+  const dedupedImportableOrders = importableOrders.filter((order) => {
+    const amazonOrderId = order.amazonOrderId?.trim();
+    if (!amazonOrderId) return true;
+    const alreadyStored = existingById.has(order.shopifyId);
+    if (!alreadyStored && seenIncomingAmazonIds.has(amazonOrderId)) return false;
+    if (!alreadyStored && existingAmazonIds.has(amazonOrderId)) return false;
+    seenIncomingAmazonIds.add(amazonOrderId);
+    return true;
+  });
 
   // Keep Temu Estimated-revenue amounts when Shopify still has base-only / £0 totals.
   const temuMoneyPreserveIds = new Set(
-    importableOrders
+    dedupedImportableOrders
       .filter((order) => {
         if (getSalesChannel(order.tags) !== "Temu") return false;
         const previous = existingById.get(order.shopifyId);
@@ -339,12 +454,12 @@ export async function saveOrdersToSupabase(
   const defaultSource = await loadOrdersForSkuDefaults();
   const skuDefaults = buildSkuCostDefaultsFromOrders([
     ...defaultSource,
-    ...importableOrders,
+    ...dedupedImportableOrders,
   ]);
 
   const merged = await applyProductCostsToOrders(
     applySkuCostDefaultsToOrders(
-      importableOrders.map((order) => {
+      dedupedImportableOrders.map((order) => {
       const previous = existingById.get(order.shopifyId);
       const previousAddress = previous
         ? shippingAddressFromFields(previous)
@@ -367,6 +482,10 @@ export async function saveOrdersToSupabase(
         shippingAddressFingerprint(previousAddress);
 
       const keepTemuMoney = temuMoneyPreserveIds.has(order.shopifyId);
+      const keepTemuTax =
+        getSalesChannel(order.tags) === "Temu" &&
+        Number(previous?.tax ?? 0) > 0 &&
+        Number(order.tax ?? 0) === 0;
       const previousRefundAmount =
         previous?.refund_amount != null ? Number(previous.refund_amount) : 0;
       const incomingRefundAmount = order.refundAmount ?? 0;
@@ -406,6 +525,9 @@ export async function saveOrdersToSupabase(
               })),
             }
           : {}),
+        ...(keepTemuTax && previous
+          ? { tax: Number(previous.tax ?? 0) }
+          : {}),
         ...(keepTemuTracking
           ? {
               trackingNumbers: previousTracking,
@@ -434,6 +556,30 @@ export async function saveOrdersToSupabase(
           order.ebayAdsFeeActual ?? previous?.ebay_ads_fee_actual ?? null,
         ebayFeesSyncedAt:
           order.ebayFeesSyncedAt ?? previous?.ebay_fees_synced_at ?? null,
+        amazonFeesActual:
+          order.amazonFeesActual ??
+          (previous?.amazon_fees_actual != null
+            ? Number(previous.amazon_fees_actual)
+            : null),
+        amazonAdsFeeActual:
+          order.amazonAdsFeeActual ??
+          (previous?.amazon_ads_fee_actual != null
+            ? Number(previous.amazon_ads_fee_actual)
+            : null),
+        amazonFeesSyncedAt:
+          order.amazonFeesSyncedAt ?? previous?.amazon_fees_synced_at ?? null,
+        temuFeesActual:
+          order.temuFeesActual ??
+          (previous?.temu_fees_actual != null
+            ? Number(previous.temu_fees_actual)
+            : null),
+        temuAdjustmentActual:
+          order.temuAdjustmentActual ??
+          (previous?.temu_adjustment_actual != null
+            ? Number(previous.temu_adjustment_actual)
+            : null),
+        temuFeesSyncedAt:
+          order.temuFeesSyncedAt ?? previous?.temu_fees_synced_at ?? null,
         shippingAddress,
         shippingLabelCost:
           order.shippingLabelCost ??

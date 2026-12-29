@@ -7,6 +7,8 @@ import { Loader2, RefreshCw } from "lucide-react";
 
 import { AccountPaymentsTable } from "@/components/accounting/account-payments-table";
 import { AmazonMonthlyFeesCard } from "@/components/accounting/amazon-monthly-fees-card";
+import { PipelineStatusCard } from "@/components/accounting/pipeline-status-card";
+import { QuickbooksImportCard } from "@/components/accounting/quickbooks-import-card";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
@@ -486,13 +488,15 @@ export function AccountingPanel() {
 
       {account === "quickbooks" ? (
         <>
+      <PipelineStatusCard />
+      <QuickbooksImportCard />
       <Card className="surface-card">
         <CardHeader>
           <CardTitle>QuickBooks</CardTitle>
           <CardDescription>
-            Pull categorised transactions from QuickBooks Online. Items still
-            in For Review on the bank feed are not included until they are
-            matched in QuickBooks.
+            Connect TS TRADE SUPPLIES LTD, then dry-run the per-order import.
+            Marketplace payouts are not recorded as income. The previous
+            QuickBooks feed was disconnected on 26 December 2026.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">

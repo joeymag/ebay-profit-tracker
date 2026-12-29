@@ -130,6 +130,12 @@ function buildStoredOrderFromRow(
     ebayAdsFeeActual:
       row.ebay_ads_fee_actual != null ? Number(row.ebay_ads_fee_actual) : null,
     ebayFeesSyncedAt: null,
+    amazonFeesActual: null,
+    amazonAdsFeeActual: null,
+    amazonFeesSyncedAt: null,
+    temuFeesActual: null,
+    temuAdjustmentActual: null,
+    temuFeesSyncedAt: null,
     productCost: row.product_cost != null ? Number(row.product_cost) : null,
     productCostManual: false,
     shippingService: null,

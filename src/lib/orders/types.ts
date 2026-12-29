@@ -82,6 +82,18 @@ export type StoredOrder = {
   ebayAdsFeeActual: number | null;
   /** When eBay fees were last synced from Finances API. */
   ebayFeesSyncedAt: string | null;
+  /** Actual Amazon marketplace fees from Finances API (GBP, incl VAT where applicable). */
+  amazonFeesActual: number | null;
+  /** Actual Amazon advertising fees from Finances API. */
+  amazonAdsFeeActual: number | null;
+  /** When Amazon fees were last synced from Finances API. */
+  amazonFeesSyncedAt: string | null;
+  /** Actual Temu service/platform fees from Temu finance (GBP, tax inclusive where applicable). */
+  temuFeesActual: number | null;
+  /** Actual Temu adjustments such as delayed fulfilment deductions (GBP). */
+  temuAdjustmentActual: number | null;
+  /** When Temu fees were last synced from the Temu API. */
+  temuFeesSyncedAt: string | null;
   /** Product/unit cost (ex-VAT from catalog or manual entry). */
   productCost: number | null;
   /** When true, product cost was set manually and should not be overwritten by catalog. */
@@ -97,7 +109,7 @@ export type StoredOrder = {
   /** When Shopify recorded delivery (fulfillment event or update time). */
   deliveredAt: string | null;
   itemCount: number;
-  /** Amazon marketplace fee (18.5% of revenue) when order is Amazon-tagged. */
+  /** Amazon marketplace fee from Finances when available, otherwise 18.5% of revenue. */
   platformFee: number | null;
   /** Total cost (product + postage + platform fees). */
   cost: number | null;

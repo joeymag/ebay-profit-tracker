@@ -2,13 +2,18 @@ import { after, NextResponse } from "next/server";
 
 import { syncEbayPostageFromApis } from "@/lib/ebay/ebay-postage-enrichment";
 import { syncTemuTrackingFromDatabase } from "@/lib/temu/temu-tracking-enrichment";
+import { runAutoPipeline } from "@/lib/pipeline/auto-pipeline";
+import { postingSwitchSnapshot } from "@/lib/quickbooks/posting-switches";
+import { syncTemuOrderAmounts } from "@/lib/temu/sync-order-amounts";
 import { saveEbayTrafficHistory } from "@/lib/ebay/save-traffic";
 import {
   ebayLiveListingsNeedRefresh,
   syncEbayLiveListings,
 } from "@/lib/ebay/save-live-listings";
 import { geocodePendingOrders } from "@/lib/geocoding/geocode";
+import { syncAmazonTrackingFromDatabase } from "@/lib/amazon/amazon-tracking-enrichment";
 import {
+  dispatchShopifyFromAmazonPostage,
   dispatchShopifyFromEbayPostage,
   dispatchShopifyFromTemuTracking,
   pushShopifyTrackingToMarketplaces,
@@ -80,6 +85,72 @@ async function runAutoSync(): Promise<void> {
   }
 
   try {
+    const temuAmounts = await syncTemuOrderAmounts({
+      onlyMissing: true,
+      limit: 40,
+    });
+    console.info(
+      "[cron/sync-orders] Temu amount sync",
+      JSON.stringify({
+        updated: temuAmounts.updated,
+        calculating: temuAmounts.calculating,
+        failed: temuAmounts.failed,
+        skipped: temuAmounts.skipped,
+      }),
+    );
+  } catch (error) {
+    console.error("[cron/sync-orders] Temu amount sync failed:", error);
+  }
+
+  try {
+    const pipeline = await runAutoPipeline({
+      trigger: "cron",
+      importOrders: false,
+    });
+    console.info(
+      pipeline.dryRun
+        ? "[cron/sync-orders] auto pipeline dry run"
+        : "[cron/sync-orders] auto pipeline switch-gated run",
+      JSON.stringify({
+        dryRun: pipeline.dryRun,
+        channelModes: pipeline.channelModes,
+        temuReady: pipeline.temu.readyOrders,
+        temuHeld: pipeline.temu.heldOrders,
+        ebayReady: pipeline.ebay.readyOrders,
+        amazonReady: pipeline.amazon.readyOrders,
+        subscriptionsReady: pipeline.subscriptions.ready.length,
+        postingSwitches: postingSwitchSnapshot(),
+        quickbooksWrites: pipeline.quickbooksWrites,
+      }),
+    );
+  } catch (error) {
+    console.error("[cron/sync-orders] auto pipeline failed:", error);
+  }
+
+  try {
+    const amazonTracking = await syncAmazonTrackingFromDatabase({
+      days: 21,
+      maxLookups: 25,
+    });
+    console.info(
+      "[cron/sync-orders] Amazon tracking sync",
+      JSON.stringify({
+        trackingUpdated: amazonTracking.trackingUpdated,
+        lookups: amazonTracking.lookups,
+        candidates: amazonTracking.candidates,
+        skipped: amazonTracking.skipped,
+      }),
+    );
+    const amazonDispatched = await dispatchShopifyFromAmazonPostage();
+    console.info(
+      "[cron/sync-orders] Amazon Shopify dispatch",
+      JSON.stringify(amazonDispatched),
+    );
+  } catch (error) {
+    console.error("[cron/sync-orders] Amazon tracking sync failed:", error);
+  }
+
+  try {
     const temuDispatched = await dispatchShopifyFromTemuTracking();
     console.info(
       "[cron/sync-orders] Temu Shopify dispatch",
@@ -113,7 +184,7 @@ async function runAutoSync(): Promise<void> {
 
     try {
       const postageResult = await syncEbayPostageFromApis({
-        days: 30,
+        days: 200,
         maxFulfillmentLookups: 25,
       });
       console.info(

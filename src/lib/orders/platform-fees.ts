@@ -223,10 +223,31 @@ export function computePlatformFee(
   ebayAdsFeeRate?: number | null,
   ebayFeesActual?: number | null,
   ebayAdsFeeActual?: number | null,
+  amazonFeesActual?: number | null,
+  temuFeesActual?: number | null,
+  temuAdjustmentActual?: number | null,
 ): number | null {
   const channel = getSalesChannel(tags);
 
+  if (channel === "Temu") {
+    if (temuFeesActual == null || !Number.isFinite(temuFeesActual) || temuFeesActual < 0) {
+      return null;
+    }
+    const adjustment =
+      temuAdjustmentActual != null && Number.isFinite(temuAdjustmentActual)
+        ? temuAdjustmentActual
+        : 0;
+    return roundEbayMoney(temuFeesActual + adjustment);
+  }
+
   if (channel === "Amazon") {
+    if (
+      amazonFeesActual != null &&
+      Number.isFinite(amazonFeesActual) &&
+      amazonFeesActual >= 0
+    ) {
+      return amazonFeesActual;
+    }
     return revenue * AMAZON_FEE_RATE;
   }
 
@@ -243,8 +264,10 @@ export function computePlatformFee(
   return null;
 }
 
-export function formatAmazonFeeLabel(): string {
-  return `Amazon fee (${(AMAZON_FEE_RATE * 100).toFixed(1)}%)`;
+export function formatAmazonFeeLabel(actual = false): string {
+  return actual
+    ? "Amazon fee"
+    : `Amazon fee (${(AMAZON_FEE_RATE * 100).toFixed(1)}%)`;
 }
 
 export function formatEbayFeeLabel(feeRate: number): string {

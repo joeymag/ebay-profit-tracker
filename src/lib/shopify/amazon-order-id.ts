@@ -40,6 +40,8 @@ export function parseAmazonOrderIdFromNoteAttributes(
   return readNoteAttribute(noteAttributes, [
     "Amazon Order Id",
     "Amazon Order Number",
+    "Amazon Order #",
+    "Amazon Order",
   ]);
 }
 

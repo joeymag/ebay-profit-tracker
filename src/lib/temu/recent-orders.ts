@@ -222,8 +222,9 @@ async function loadOrderAmount(
   credentials: TemuCredentials,
   parentOrderSn: string,
 ): Promise<TemuAmount | null> {
-  // Prefer v1 for EU/UK (has estimatedRevenue); v2 often "not applicable" there.
-  const types = ["bg.order.amount.query", "temu.order.amount.v2.query"] as const;
+  // Try v2 first for payout, deduction, and VAT. UK stores currently reject v2
+  // as not applicable, so fall back to bg.order.amount.query.
+  const types = ["temu.order.amount.v2.query", "bg.order.amount.query"] as const;
   let fallback: TemuAmount | null = null;
   for (const type of types) {
     try {

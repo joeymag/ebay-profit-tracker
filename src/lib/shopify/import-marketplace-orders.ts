@@ -145,6 +145,17 @@ async function alreadyInDatabase(sale: MarketplaceSale): Promise<boolean> {
     if (error) return false;
     if (data && data.length > 0) return true;
   }
+
+  if (sale.channel === "Amazon") {
+    const tag = marketplaceOrderTag("Amazon", sale.orderId);
+    const { data, error } = await supabase
+      .from("orders")
+      .select("shopify_id")
+      .ilike("tags", `%${tag}%`)
+      .limit(1);
+    if (error) return false;
+    if (data && data.length > 0) return true;
+  }
   return false;
 }
 

@@ -16,6 +16,8 @@ import type { PackSheetCompanyInfo } from "@/lib/orders/pack-sheet-company";
 import { formatShippingAddressLines } from "@/lib/orders/shipping-address";
 import type { StoredOrder } from "@/lib/orders/types";
 
+export { createManualInvoiceNumber } from "@/lib/orders/invoice-number";
+
 function mm(value: number): number {
   return (value * 72) / 25.4;
 }
@@ -158,6 +160,25 @@ export function getInvoiceCompanyNumber(): string | null {
   return value || DEFAULT_INVOICE_COMPANY_NUMBER;
 }
 
+export type InvoiceLineInput = {
+  title: string;
+  quantity: number;
+  unitPrice: number;
+  sku?: string | null;
+};
+
+export type InvoiceDocumentInput = {
+  invoiceNumber: string;
+  invoiceDateIso: string;
+  currency: string;
+  billToLines: string[];
+  lineItems: InvoiceLineInput[];
+  shipping?: number;
+  tax?: number;
+  metaRows?: Array<{ label: string; value: string }>;
+  footerNote?: string;
+};
+
 type Fonts = { regular: PDFFont; bold: PDFFont };
 
 function drawFooter(
@@ -195,10 +216,10 @@ function drawFooter(
 }
 
 /**
- * Customer-facing order invoice PDF (no internal costs or profit).
+ * Shared A4 invoice layout used by order invoices and manual invoices.
  */
-export async function buildOrderInvoicePdf(
-  order: StoredOrder,
+export async function buildInvoicePdf(
+  invoice: InvoiceDocumentInput,
   company: InvoiceCompanyInfo,
 ): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
@@ -217,30 +238,21 @@ export async function buildOrderInvoicePdf(
     }
   }
 
-  const channel = getSalesChannel(order.tags);
   const companyName = company.name?.trim() || "tstrade";
   const websiteDisplay =
     company.website?.replace(/^https?:\/\//, "") || "tstrade.co.uk";
+  const currency = invoice.currency || "GBP";
 
   const metaRows: Array<{ label: string; value: string }> = [
-    { label: "Invoice no.", value: order.orderNumber },
-    { label: "Order date", value: formatDate(order.createdAt) },
-    { label: "Channel", value: channel },
+    { label: "Invoice no.", value: invoice.invoiceNumber },
+    { label: "Invoice date", value: formatDate(invoice.invoiceDateIso) },
+    ...(invoice.metaRows ?? []),
   ];
-  if (order.ebayOrderId) {
-    metaRows.push({ label: "eBay order", value: order.ebayOrderId });
-  }
-  if (order.amazonOrderId) {
-    metaRows.push({ label: "Amazon order", value: order.amazonOrderId });
-  }
-  if (order.temuOrderId) {
-    metaRows.push({ label: "Temu order", value: order.temuOrderId });
-  }
 
-  const shipLines = [
-    order.buyerName?.trim() || "Customer",
-    ...formatShippingAddressLines(order.shippingAddress),
-  ];
+  const shipLines =
+    invoice.billToLines.length > 0
+      ? invoice.billToLines
+      : ["Customer"];
 
   const colQty = MARGIN_X + mm(2);
   const colSku = MARGIN_X + mm(14);
@@ -256,50 +268,54 @@ export async function buildOrderInvoicePdf(
     unit: string;
     lineTotal: string;
     height: number;
+    amount: number;
   };
 
-  const lineRows: LineRow[] = order.lineItems.map((item) => {
-    const sku =
-      resolveLineItemSkuForDisplay(item.sku, item.title, item.temuSku) || "—";
+  const lineRows: LineRow[] = invoice.lineItems.map((item) => {
     const titleLines = wrapText(item.title, fonts.regular, 9, itemWidth).slice(
       0,
       3,
     );
+    const amount = item.unitPrice * item.quantity;
     return {
       qty: String(item.quantity),
-      sku: sku.slice(0, 24),
+      sku: (item.sku?.trim() || "—").slice(0, 24),
       titleLines,
-      unit: formatMoney(item.price, order.currency),
-      lineTotal: formatMoney(item.price * item.quantity, order.currency),
+      unit: formatMoney(item.unitPrice, currency),
+      lineTotal: formatMoney(amount, currency),
       height: Math.max(16, titleLines.length * 11 + 8),
+      amount,
     };
   });
 
+  const linesSubtotal = lineRows.reduce((sum, row) => sum + row.amount, 0);
+  const shipping = invoice.shipping ?? 0;
+  const tax = invoice.tax ?? 0;
+  const total = linesSubtotal + shipping + tax;
+
   const totals: Array<{ label: string; value: string; bold?: boolean }> = [];
-  const hasExtras = order.shippingCharged > 0 || order.tax > 0;
-  // Only show Subtotal when shipping/tax break it out — avoids a redundant
-  // second total line (and overlapping boxes) on simple invoices.
+  const hasExtras = shipping > 0 || tax > 0;
   if (hasExtras) {
     totals.push({
       label: "Subtotal",
-      value: formatMoney(order.subtotal, order.currency),
+      value: formatMoney(linesSubtotal, currency),
     });
-    if (order.shippingCharged > 0) {
+    if (shipping > 0) {
       totals.push({
         label: "Shipping",
-        value: formatMoney(order.shippingCharged, order.currency),
+        value: formatMoney(shipping, currency),
       });
     }
-    if (order.tax > 0) {
+    if (tax > 0) {
       totals.push({
         label: "Tax / VAT",
-        value: formatMoney(order.tax, order.currency),
+        value: formatMoney(tax, currency),
       });
     }
   }
   totals.push({
     label: "Total",
-    value: formatMoney(order.revenue, order.currency),
+    value: formatMoney(total, currency),
     bold: true,
   });
 
@@ -313,7 +329,6 @@ export async function buildOrderInvoicePdf(
   let page = ensurePage();
   let y = PAGE_HEIGHT - MARGIN_TOP;
 
-  // Accent bar at very top
   page.drawRectangle({
     x: 0,
     y: PAGE_HEIGHT - mm(3.5),
@@ -322,7 +337,6 @@ export async function buildOrderInvoicePdf(
     color: ACCENT,
   });
 
-  // Logo (left)
   const logoMaxW = mm(48);
   const logoMaxH = mm(16);
   let headerBottom = y;
@@ -349,13 +363,11 @@ export async function buildOrderInvoicePdf(
     headerBottom = y - 18;
   }
 
-  // INVOICE title (right)
   drawRightText(page, "INVOICE", CONTENT_RIGHT, y - 14, 22, fonts.bold, INK);
   headerBottom = Math.min(headerBottom, y - 22);
 
   y = headerBottom - mm(4);
 
-  // Company block (left) + invoice meta (right)
   const companyBlockTop = y;
   let leftY = companyBlockTop;
   page.drawText(companyName, {
@@ -435,7 +447,6 @@ export async function buildOrderInvoicePdf(
 
   y = Math.min(leftY, rightY) - mm(6);
 
-  // Divider
   page.drawLine({
     start: { x: MARGIN_X, y },
     end: { x: CONTENT_RIGHT, y },
@@ -444,7 +455,6 @@ export async function buildOrderInvoicePdf(
   });
   y -= mm(8);
 
-  // Bill / ship to
   page.drawText("Bill to / Ship to", {
     x: MARGIN_X,
     y,
@@ -526,7 +536,7 @@ export async function buildOrderInvoicePdf(
         height: mm(3.5),
         color: ACCENT,
       });
-      page.drawText(`Invoice ${order.orderNumber} (continued)`, {
+      page.drawText(`Invoice ${invoice.invoiceNumber} (continued)`, {
         x: MARGIN_X,
         y: y - 10,
         size: 10,
@@ -581,7 +591,6 @@ export async function buildOrderInvoicePdf(
     });
   }
 
-  // Totals need space
   const totalsBlockHeight = totals.length * 16 + mm(28);
   if (y - totalsBlockHeight < minYForRows) {
     page = ensurePage();
@@ -623,7 +632,8 @@ export async function buildOrderInvoicePdf(
 
   y -= mm(8);
   const note =
-    "Thank you for your order. Payment was taken through the sales channel shown above. This invoice is issued for your records.";
+    invoice.footerNote ||
+    "Thank you for your order. This invoice is issued for your records.";
   for (const line of wrapText(
     note,
     fonts.regular,
@@ -647,4 +657,50 @@ export async function buildOrderInvoicePdf(
   });
 
   return doc.save();
+}
+
+/**
+ * Customer-facing order invoice PDF (no internal costs or profit).
+ */
+export async function buildOrderInvoicePdf(
+  order: StoredOrder,
+  company: InvoiceCompanyInfo,
+): Promise<Uint8Array> {
+  const channel = getSalesChannel(order.tags);
+  const metaRows: Array<{ label: string; value: string }> = [
+    { label: "Channel", value: channel },
+  ];
+  if (order.ebayOrderId) {
+    metaRows.push({ label: "eBay order", value: order.ebayOrderId });
+  }
+  if (order.amazonOrderId) {
+    metaRows.push({ label: "Amazon order", value: order.amazonOrderId });
+  }
+  if (order.temuOrderId) {
+    metaRows.push({ label: "Temu order", value: order.temuOrderId });
+  }
+
+  return buildInvoicePdf(
+    {
+      invoiceNumber: order.orderNumber,
+      invoiceDateIso: order.createdAt,
+      currency: order.currency || "GBP",
+      billToLines: [
+        order.buyerName?.trim() || "Customer",
+        ...formatShippingAddressLines(order.shippingAddress),
+      ],
+      lineItems: order.lineItems.map((item) => ({
+        title: item.title,
+        quantity: item.quantity,
+        unitPrice: item.price,
+        sku: resolveLineItemSkuForDisplay(item.sku, item.title, item.temuSku),
+      })),
+      shipping: order.shippingCharged,
+      tax: order.tax,
+      metaRows,
+      footerNote:
+        "Thank you for your order. Payment was taken through the sales channel shown above. This invoice is issued for your records.",
+    },
+    company,
+  );
 }

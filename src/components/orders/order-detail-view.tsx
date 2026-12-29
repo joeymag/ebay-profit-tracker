@@ -133,7 +133,7 @@ export function OrderDetailView({
 
   const platformFeeLabel =
     order.platformFee != null && order.platformFee > 0 && !isEbay
-      ? formatAmazonFeeLabel()
+      ? formatAmazonFeeLabel(order.amazonFeesActual != null)
       : null;
   const productCostBreakdown = getProductCostBreakdown(order);
   const costsIncomplete = isOrderCostsIncomplete(order);

@@ -208,6 +208,18 @@ async function saveOrdersToJson(
             previous?.ebayAdsFeeActual ?? order.ebayAdsFeeActual ?? null,
           ebayFeesSyncedAt:
             previous?.ebayFeesSyncedAt ?? order.ebayFeesSyncedAt ?? null,
+          amazonFeesActual:
+            previous?.amazonFeesActual ?? order.amazonFeesActual ?? null,
+          amazonAdsFeeActual:
+            previous?.amazonAdsFeeActual ?? order.amazonAdsFeeActual ?? null,
+          amazonFeesSyncedAt:
+            previous?.amazonFeesSyncedAt ?? order.amazonFeesSyncedAt ?? null,
+          temuFeesActual:
+            previous?.temuFeesActual ?? order.temuFeesActual ?? null,
+          temuAdjustmentActual:
+            previous?.temuAdjustmentActual ?? order.temuAdjustmentActual ?? null,
+          temuFeesSyncedAt:
+            previous?.temuFeesSyncedAt ?? order.temuFeesSyncedAt ?? null,
           shippingLabelCost:
             order.shippingLabelCost ?? previous?.shippingLabelCost ?? null,
           shippingLabelGid:

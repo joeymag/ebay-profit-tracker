@@ -274,7 +274,7 @@ export async function syncEbayPostageFromApis(options?: {
   days?: number;
   maxFulfillmentLookups?: number;
 }): Promise<SyncEbayPostageResult> {
-  const days = Math.min(Math.max(options?.days ?? 30, 1), 120);
+  const days = Math.min(Math.max(options?.days ?? 30, 1), 400);
   const maxFulfillmentLookups =
     options?.maxFulfillmentLookups ?? DEFAULT_MAX_FULFILLMENT;
   const syncedAt = new Date().toISOString();
@@ -501,6 +501,12 @@ export async function syncEbayPostageFromApis(options?: {
             ? Number(row.ebay_ads_fee_actual)
             : null,
         ebayFeesSyncedAt: null,
+        amazonFeesActual: null,
+        amazonAdsFeeActual: null,
+        amazonFeesSyncedAt: null,
+        temuFeesActual: null,
+        temuAdjustmentActual: null,
+        temuFeesSyncedAt: null,
         productCost:
           row.product_cost != null ? Number(row.product_cost) : null,
         productCostManual: row.product_cost_manual ?? false,

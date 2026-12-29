@@ -167,6 +167,20 @@ export async function recalculateAllOrderProductCosts(
         ebayAdsFeeActual:
           row.ebay_ads_fee_actual != null ? Number(row.ebay_ads_fee_actual) : null,
         ebayFeesSyncedAt: row.ebay_fees_synced_at ?? null,
+        amazonFeesActual:
+          row.amazon_fees_actual != null ? Number(row.amazon_fees_actual) : null,
+        amazonAdsFeeActual:
+          row.amazon_ads_fee_actual != null
+            ? Number(row.amazon_ads_fee_actual)
+            : null,
+        amazonFeesSyncedAt: row.amazon_fees_synced_at ?? null,
+        temuFeesActual:
+          row.temu_fees_actual != null ? Number(row.temu_fees_actual) : null,
+        temuAdjustmentActual:
+          row.temu_adjustment_actual != null
+            ? Number(row.temu_adjustment_actual)
+            : null,
+        temuFeesSyncedAt: row.temu_fees_synced_at ?? null,
         productCost:
           row.product_cost_manual && row.product_cost != null
             ? Number(row.product_cost)

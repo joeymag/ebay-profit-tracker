@@ -445,7 +445,7 @@ function transactionOrderId(transaction: AmazonTransaction): string | null {
  * Same order often appears as DEFERRED_RELEASED then again as RELEASED with
  * identical Commission — keep one shipment/refund row per order.
  */
-function dedupeFinanceTransactions(
+export function dedupeFinanceTransactions(
   transactions: AmazonTransaction[],
 ): AmazonTransaction[] {
   const keyed = new Map<string, AmazonTransaction>();

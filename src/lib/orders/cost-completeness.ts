@@ -11,6 +11,9 @@ export type CostCompletenessInput = Pick<
   | "ebayFeesActual"
   | "ebayAdsFeeActual"
 > & {
+  amazonFeesActual?: number | null;
+  temuFeesActual?: number | null;
+  temuAdjustmentActual?: number | null;
   /** When omitted, missing eBay order ID is not reported (e.g. pricing helpers). */
   ebayOrderId?: string | null;
 };

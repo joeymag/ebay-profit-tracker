@@ -15,6 +15,9 @@ export function computeOrderFinancials(
     order.ebayAdsFeeRate,
     order.ebayFeesActual,
     order.ebayAdsFeeActual,
+    order.amazonFeesActual,
+    order.temuFeesActual,
+    order.temuAdjustmentActual,
   );
 
   if (isOrderCostsIncomplete(order)) {

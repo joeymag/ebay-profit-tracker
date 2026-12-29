@@ -14,11 +14,17 @@ import { getStoredEbayRefreshToken } from "@/lib/ebay/token-store";
 import { enrichOrdersWithLineItemImages } from "@/lib/shopify/line-item-images";
 import { enrichOrdersWithPostageAndTracking } from "@/lib/shopify/postage-enrichment";
 import { getLastOrderSyncCompletedAt } from "@/lib/shopify/sync-state";
-import { dispatchShopifyFromTemuTracking } from "@/lib/orders/sync-dispatch";
+import { syncAmazonTrackingFromDatabase } from "@/lib/amazon/amazon-tracking-enrichment";
+import {
+  dispatchShopifyFromAmazonPostage,
+  dispatchShopifyFromTemuTracking,
+} from "@/lib/orders/sync-dispatch";
 import {
   enrichOrdersWithTemuTracking,
   syncTemuTrackingFromDatabase,
 } from "@/lib/temu/temu-tracking-enrichment";
+import { isTemuQbPostingEnabled } from "@/lib/quickbooks/temu-posting-switch";
+import { syncTemuOrderAmounts } from "@/lib/temu/sync-order-amounts";
 import type { StoredOrder } from "@/lib/orders/types";
 
 export type OrderSyncMode = "quick" | "full";
@@ -270,6 +276,50 @@ export async function runOrderSync(
     }
   } catch (error) {
     console.error("[run-order-sync] Temu tracking database sync failed:", error);
+  }
+
+  try {
+    const temuAmounts = await syncTemuOrderAmounts({
+      onlyMissing: mode !== "full",
+      limit: mode === "full" ? 80 : 25,
+    });
+    if (temuAmounts.updated > 0 || temuAmounts.calculating > 0) {
+      console.info(
+        "[run-order-sync] Temu amount sync",
+        JSON.stringify({
+          updated: temuAmounts.updated,
+          calculating: temuAmounts.calculating,
+          failed: temuAmounts.failed,
+        }),
+      );
+    }
+  } catch (error) {
+    console.error("[run-order-sync] Temu amount sync failed:", error);
+  }
+
+  if (!isTemuQbPostingEnabled()) {
+    console.info(
+      "[run-order-sync] Temu QuickBooks posting skipped; TEMU_QB_POSTING_ENABLED is off",
+    );
+  }
+
+  try {
+    const amazonSync = await syncAmazonTrackingFromDatabase({
+      days: mode === "full" ? 45 : QUICK_POSTAGE_RECENT_DAYS,
+      maxLookups: mode === "full" ? 40 : 15,
+    });
+    if (amazonSync.trackingUpdated > 0) {
+      withTracking += amazonSync.trackingUpdated;
+    }
+    const amazonDispatch = await dispatchShopifyFromAmazonPostage();
+    if (amazonDispatch.errors.length > 0) {
+      console.error(
+        "[run-order-sync] Amazon Shopify dispatch errors:",
+        amazonDispatch.errors,
+      );
+    }
+  } catch (error) {
+    console.error("[run-order-sync] Amazon tracking sync failed:", error);
   }
 
   try {

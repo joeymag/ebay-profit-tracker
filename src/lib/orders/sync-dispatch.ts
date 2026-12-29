@@ -247,6 +247,67 @@ export async function dispatchShopifyFromTemuTracking(): Promise<{
   return { fulfilled, errors: errors.slice(0, 3) };
 }
 
+/** Amazon Buy Shipping already has tracking: mark the Shopify order dispatched. */
+export async function dispatchShopifyFromAmazonPostage(): Promise<{
+  fulfilled: number;
+  errors: string[];
+}> {
+  if (!isSupabaseConfigured()) {
+    return { fulfilled: 0, errors: [] };
+  }
+
+  const since = new Date(Date.now() - 21 * 24 * 60 * 60 * 1000).toISOString();
+  const supabase = createSupabaseAdmin();
+  const { data, error } = await supabase
+    .from("orders")
+    .select(
+      "shopify_id, amazon_order_id, tracking_numbers, tracking_url, shipping_carrier, fulfillment_status",
+    )
+    .gte("created_at", since)
+    .not("amazon_order_id", "is", null)
+    .order("created_at", { ascending: false })
+    .limit(MAX_ORDERS);
+
+  if (error || !data) {
+    return { fulfilled: 0, errors: [error?.message || "Could not load Amazon orders."] };
+  }
+
+  let fulfilled = 0;
+  const errors: string[] = [];
+  const rows = data.filter(
+    (row) =>
+      !isFulfilled(row.fulfillment_status) &&
+      (row.tracking_numbers ?? []).some((number) => number.trim()),
+  );
+
+  for (const row of rows.slice(0, MAX_ORDERS)) {
+    const trackingNumber = row.tracking_numbers?.find((number) => number.trim());
+    if (!trackingNumber) continue;
+    try {
+      const result = await fulfillShopifyOrderWithTracking({
+        shopifyOrderId: row.shopify_id,
+        trackingNumber,
+        trackingUrl: row.tracking_url,
+        trackingCompany: shopifyCarrierName(row.shipping_carrier),
+        notifyCustomer: false,
+      });
+      if (result === "fulfilled" || result === "already") {
+        await supabase
+          .from("orders")
+          .update({ fulfillment_status: "fulfilled" })
+          .eq("shopify_id", row.shopify_id);
+      }
+      if (result === "fulfilled") fulfilled += 1;
+    } catch (err) {
+      errors.push(
+        err instanceof Error ? err.message : `Shopify ${row.shopify_id} failed.`,
+      );
+    }
+  }
+
+  return { fulfilled, errors: errors.slice(0, 3) };
+}
+
 /** Shopify already has tracking: mark the eBay or Amazon order dispatched. */
 export async function pushShopifyTrackingToMarketplaces(): Promise<{
   shipped: number;

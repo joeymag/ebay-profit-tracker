@@ -51,6 +51,20 @@ export type Database = {
           ebay_fees_actual: number | null;
           ebay_ads_fee_actual: number | null;
           ebay_fees_synced_at: string | null;
+          amazon_fees_actual: number | null;
+          amazon_ads_fee_actual: number | null;
+          amazon_fees_synced_at: string | null;
+          temu_fees_actual: number | null;
+          temu_adjustment_actual: number | null;
+          temu_fees_synced_at: string | null;
+          temu_payout_actual: number | null;
+          temu_customer_paid: number | null;
+          temu_retail_gross: number | null;
+          temu_refund_actual: number | null;
+          temu_refund_original: number | null;
+          temu_revenue_original: number | null;
+          temu_settled_at: string | null;
+          temu_amount_retry_at: string | null;
           product_cost: number | null;
           product_cost_manual: boolean;
           shipping_service: string | null;
@@ -106,6 +120,20 @@ export type Database = {
           ebay_fees_actual?: number | null;
           ebay_ads_fee_actual?: number | null;
           ebay_fees_synced_at?: string | null;
+          amazon_fees_actual?: number | null;
+          amazon_ads_fee_actual?: number | null;
+          amazon_fees_synced_at?: string | null;
+          temu_fees_actual?: number | null;
+          temu_adjustment_actual?: number | null;
+          temu_fees_synced_at?: string | null;
+          temu_payout_actual?: number | null;
+          temu_customer_paid?: number | null;
+          temu_retail_gross?: number | null;
+          temu_refund_actual?: number | null;
+          temu_refund_original?: number | null;
+          temu_revenue_original?: number | null;
+          temu_settled_at?: string | null;
+          temu_amount_retry_at?: string | null;
           product_cost?: number | null;
           product_cost_manual?: boolean;
           shipping_service?: string | null;
@@ -249,6 +277,68 @@ export type Database = {
           updated_at?: string;
         };
         Update: Partial<Database["public"]["Tables"]["temu_oauth"]["Insert"]>;
+        Relationships: [];
+      };
+      temu_settlement_transactions: {
+        Row: {
+          id: number;
+          txn_date: string;
+          transaction_type: string;
+          external_id: string;
+          product_details: string | null;
+          product_charges: number;
+          other_amount: number;
+          total: number;
+          currency: string;
+          temu_order_id: string | null;
+          shopify_id: number | null;
+          linked_by: string | null;
+          source_file: string | null;
+          imported_at: string;
+          retail_price: number | null;
+          platform_discount: number | null;
+          seller_discount: number | null;
+          service_fee: number | null;
+          platform_incentive: number | null;
+          shipping: number | null;
+          platform_incentive_shipping: number | null;
+          product_tax: number | null;
+          platform_incentive_tax: number | null;
+          shipping_tax: number | null;
+          buyer_gross: number | null;
+          settlement_tax: number | null;
+        };
+        Insert: {
+          id?: number;
+          txn_date: string;
+          transaction_type: string;
+          external_id: string;
+          product_details?: string | null;
+          product_charges?: number;
+          other_amount?: number;
+          total: number;
+          currency?: string;
+          temu_order_id?: string | null;
+          shopify_id?: number | null;
+          linked_by?: string | null;
+          source_file?: string | null;
+          imported_at?: string;
+          retail_price?: number | null;
+          platform_discount?: number | null;
+          seller_discount?: number | null;
+          service_fee?: number | null;
+          platform_incentive?: number | null;
+          shipping?: number | null;
+          platform_incentive_shipping?: number | null;
+          product_tax?: number | null;
+          platform_incentive_tax?: number | null;
+          shipping_tax?: number | null;
+          buyer_gross?: number | null;
+          settlement_tax?: number | null;
+        };
+        Update: Partial<
+          Database["public"]["Tables"]["temu_settlement_transactions"]["Insert"]
+        >;
         Relationships: [];
       };
       amazon_listings_cache: {
@@ -523,6 +613,98 @@ export type Database = {
         >;
         Relationships: [];
       };
+      quickbooks_posted_orders: {
+        Row: {
+          channel: string;
+          marketplace_order_id: string;
+          entry_kind: string;
+          shopify_id: number | null;
+          order_number: string | null;
+          qb_txn_id: string | null;
+          qb_doc_number: string | null;
+          gross_sale: number;
+          tax: number;
+          shipping_charged: number;
+          fees: number | null;
+          ads_fee: number | null;
+          postage: number | null;
+          clearing_amount: number;
+          currency: string;
+          posted_at: string;
+        };
+        Insert: {
+          channel: string;
+          marketplace_order_id: string;
+          entry_kind: string;
+          shopify_id?: number | null;
+          order_number?: string | null;
+          qb_txn_id?: string | null;
+          qb_doc_number?: string | null;
+          gross_sale: number;
+          tax?: number;
+          shipping_charged?: number;
+          fees?: number | null;
+          ads_fee?: number | null;
+          postage?: number | null;
+          clearing_amount: number;
+          currency?: string;
+          posted_at?: string;
+        };
+        Update: Partial<
+          Database["public"]["Tables"]["quickbooks_posted_orders"]["Insert"]
+        >;
+        Relationships: [];
+      };
+      quickbooks_posted_payouts: {
+        Row: {
+          channel: string;
+          payout_id: string;
+          qb_txn_id: string | null;
+          qb_doc_number: string | null;
+          amount: number;
+          currency: string;
+          bank_account: string | null;
+          posted_at: string;
+        };
+        Insert: {
+          channel: string;
+          payout_id: string;
+          qb_txn_id?: string | null;
+          qb_doc_number?: string | null;
+          amount: number;
+          currency?: string;
+          bank_account?: string | null;
+          posted_at?: string;
+        };
+        Update: Partial<
+          Database["public"]["Tables"]["quickbooks_posted_payouts"]["Insert"]
+        >;
+        Relationships: [];
+      };
+      quickbooks_payout_holds: {
+        Row: {
+          channel: string;
+          payout_id: string;
+          amount: number | null;
+          currency: string | null;
+          paid_at: string | null;
+          reason: string;
+          held_at: string;
+        };
+        Insert: {
+          channel: string;
+          payout_id: string;
+          amount?: number | null;
+          currency?: string | null;
+          paid_at?: string | null;
+          reason: string;
+          held_at?: string;
+        };
+        Update: Partial<
+          Database["public"]["Tables"]["quickbooks_payout_holds"]["Insert"]
+        >;
+        Relationships: [];
+      };
       marketplace_payments: {
         Row: {
           channel: string;
@@ -787,6 +969,66 @@ export type Database = {
         Update: Partial<
           Database["public"]["Tables"]["inventory_consumption"]["Insert"]
         >;
+        Relationships: [];
+      };
+      pipeline_runs: {
+        Row: {
+          id: string;
+          started_at: string;
+          completed_at: string | null;
+          trigger: string;
+          dry_run: boolean;
+          status: string;
+          posting_switches: Json;
+          imported: Json;
+          held: Json;
+          would_post: Json;
+          settlement_api: Json;
+          error: string | null;
+        };
+        Insert: {
+          id?: string;
+          started_at?: string;
+          completed_at?: string | null;
+          trigger: string;
+          dry_run?: boolean;
+          status?: string;
+          posting_switches?: Json;
+          imported?: Json;
+          held?: Json;
+          would_post?: Json;
+          settlement_api?: Json;
+          error?: string | null;
+        };
+        Update: Partial<Database["public"]["Tables"]["pipeline_runs"]["Insert"]>;
+        Relationships: [];
+      };
+      pipeline_failures: {
+        Row: {
+          id: number;
+          created_at: string;
+          channel: string;
+          order_number: string | null;
+          marketplace_order_id: string | null;
+          doc_number: string | null;
+          error: string;
+          attempts: number;
+          notified: boolean;
+          uk_time: string;
+        };
+        Insert: {
+          id?: number;
+          created_at?: string;
+          channel: string;
+          order_number?: string | null;
+          marketplace_order_id?: string | null;
+          doc_number?: string | null;
+          error: string;
+          attempts?: number;
+          notified?: boolean;
+          uk_time: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["pipeline_failures"]["Insert"]>;
         Relationships: [];
       };
     };

@@ -72,6 +72,7 @@ export type ShopifyOrder = {
   id: number;
   name: string;
   created_at: string;
+  processed_at?: string | null;
   cancelled_at: string | null;
   financial_status: string;
   fulfillment_status: string | null;

@@ -35,6 +35,7 @@ type EbayOrder = {
     title?: string;
     quantity?: number;
     lineItemCost?: EbayAmount;
+    discountedLineItemCost?: EbayAmount;
   }>;
 };
 
@@ -102,7 +103,7 @@ function toSale(order: EbayOrder): MarketplaceSale | null {
     .map((line) => {
       const quantity = line.quantity ?? 0;
       if (quantity <= 0) return null;
-      const total = money(line.lineItemCost);
+      const total = money(line.discountedLineItemCost ?? line.lineItemCost);
       return {
         sku: line.sku?.trim() || null,
         title: line.title?.trim() || line.sku?.trim() || "eBay item",

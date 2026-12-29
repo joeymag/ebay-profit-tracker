@@ -2,12 +2,16 @@ import {
   shopifyAdminFetchWithLink,
 } from "@/lib/shopify/client";
 import { firstUsableBuyerName } from "@/lib/shopify/buyer-name";
+import { parseAmazonOrderIdFromTags } from "@/lib/amazon/order-id";
 import { parseAmazonOrderIdFromNoteAttributes, parseAmazonDeliverByAtFromNoteAttributes } from "@/lib/shopify/amazon-order-id";
 import {
   parseEbayDeliverByAtFromNoteAttributes,
   parseEbayOrderIdFromNoteAttributes,
 } from "@/lib/shopify/ebay-note-attributes";
-import { parseTemuOrderIdFromNoteAttributes } from "@/lib/shopify/temu-note-attributes";
+import {
+  parseTemuOrderIdFromNoteAttributes,
+  parseTemuOrderIdFromTags,
+} from "@/lib/shopify/temu-note-attributes";
 import { resolveShopifyLineItemSku } from "@/lib/shopify/ebay-line-item-sku";
 import { parseOrderShipping } from "@/lib/shopify/shipping";
 import { parseEbayUsernameForOrder } from "@/lib/orders/ebay-buyer";
@@ -124,6 +128,19 @@ function parseBuyerName(order: ShopifyOrder): string | null {
 
 import { parseTemuSkuFromProperties } from "@/lib/orders/temu-sku";
 
+function importedMarketplaceOrderDate(order: ShopifyOrder): string {
+  const tags = order.tags?.toLowerCase() ?? "";
+  const imported =
+    tags.includes("ebay-order-") ||
+    tags.includes("amazon-order-") ||
+    tags.includes("temu-order-");
+  const processedAt = order.processed_at?.trim();
+  if (imported && processedAt) {
+    return processedAt;
+  }
+  return order.created_at;
+}
+
 function normalizeOrder(order: ShopifyOrder): StoredOrder {
   const revenue = parseAmount(order.total_price);
   const refund = shopifyRefundSummary(order);
@@ -155,7 +172,7 @@ function normalizeOrder(order: ShopifyOrder): StoredOrder {
   return {
     shopifyId: order.id,
     orderNumber: order.name,
-    createdAt: order.created_at,
+    createdAt: importedMarketplaceOrderDate(order),
     cancelledAt: order.cancelled_at ?? null,
     financialStatus: order.cancelled_at
       ? "cancelled"
@@ -168,13 +185,23 @@ function normalizeOrder(order: ShopifyOrder): StoredOrder {
       tags: order.tags?.trim() || null,
     }),
     ebayOrderId: parseEbayOrderIdFromNoteAttributes(order.note_attributes),
-    amazonOrderId: parseAmazonOrderIdFromNoteAttributes(order.note_attributes),
-    temuOrderId: parseTemuOrderIdFromNoteAttributes(order.note_attributes),
+    amazonOrderId:
+      parseAmazonOrderIdFromNoteAttributes(order.note_attributes) ??
+      parseAmazonOrderIdFromTags(order.tags),
+    temuOrderId:
+      parseTemuOrderIdFromNoteAttributes(order.note_attributes) ??
+      parseTemuOrderIdFromTags(order.tags),
     amazonDeliverByAt: parseAmazonDeliverByAtFromNoteAttributes(order.note_attributes),
     ebayDeliverByAt: parseEbayDeliverByAtFromNoteAttributes(order.note_attributes),
     ebayFeesActual: null,
     ebayAdsFeeActual: null,
     ebayFeesSyncedAt: null,
+    amazonFeesActual: null,
+    amazonAdsFeeActual: null,
+    amazonFeesSyncedAt: null,
+    temuFeesActual: null,
+    temuAdjustmentActual: null,
+    temuFeesSyncedAt: null,
     ebayFeeRate: null,
     ebayAdsFeeRate: null,
     shippingAddress: parseShippingAddress(order),

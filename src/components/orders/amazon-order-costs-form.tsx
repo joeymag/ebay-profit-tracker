@@ -109,8 +109,9 @@ export function AmazonOrderCostsForm({
         <p className="mt-1 text-sm text-muted-foreground">
           Enter product cost ex-VAT and postage. Product cost adds{" "}
           {(PRODUCT_COST_VAT_RATE * 100).toFixed(0)}% VAT for profit
-          calculations. {formatAmazonFeeLabel()} is calculated automatically
-          from order revenue.
+          calculations. Amazon fees come from Amazon when they have been
+          synced; otherwise {formatAmazonFeeLabel()} is calculated from order
+          revenue.
         </p>
       </div>
 
