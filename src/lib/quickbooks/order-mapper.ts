@@ -21,6 +21,7 @@ import {
   isEbayRefundReversalHold,
   isPreIncorporationOrder,
 } from "@/lib/pipeline/hold-rules";
+import { isAmazonFeesPostageInScope } from "@/lib/orders/amazon-fees-postage-cutoff";
 
 export type SourceOrder = {
   shopifyId: number;
@@ -42,6 +43,9 @@ export type SourceOrder = {
   ebayAdsFeeActual: number | null;
   amazonFeesActual?: number | null;
   amazonAdsFeeActual?: number | null;
+  amazonLabelStatus?: "deferred" | "released" | null;
+  amazonFba?: boolean | null;
+  amazonPostageSource?: string | null;
   temuFeesActual?: number | null;
   temuAdsFeeActual?: number | null;
   temuAdjustmentActual?: number | null;
@@ -400,7 +404,11 @@ export function mapOrderToJournal(
   const postage =
     channel === "temu"
       ? asMoney(order.temuLabelGross)
-      : asMoney(order.shippingLabelCost);
+      : channel === "amazon" &&
+          order.amazonFba &&
+          isAmazonFeesPostageInScope(order.createdAt)
+        ? 0
+        : asMoney(order.shippingLabelCost);
   const postageVatSplit =
     channel === "temu" && postage != null
       ? splitInclusiveStandardVat(postage)
@@ -485,6 +493,15 @@ export function mapOrderToJournal(
       channel === "temu"
         ? "Temu shipping label purchase is missing, so the postage line was held."
         : "Postage cost is missing, so the postage line was held.",
+    );
+  }
+  if (
+    channel === "amazon" &&
+    order.amazonLabelStatus === "deferred" &&
+    isAmazonFeesPostageInScope(order.createdAt)
+  ) {
+    holdReasons.push(
+      "Amazon label charge is still deferred, so the postage amount was not treated as final.",
     );
   }
   if (channel === "temu" && asMoney(order.temuPayoutActual) == null) {
@@ -726,6 +743,7 @@ export function mapOrderToJournal(
     marketplaceOrderId: marketplaceId,
     shopifyId: order.shopifyId,
     orderNumber: order.orderNumber,
+    createdAt: order.createdAt,
     txnDate: order.createdAt.slice(0, 10),
     docNumber: docNumber(channel, marketplaceId, entryKind),
     entryKind,

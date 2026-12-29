@@ -88,6 +88,32 @@ export type StoredOrder = {
   amazonAdsFeeActual: number | null;
   /** When Amazon fees were last synced from Finances API. */
   amazonFeesSyncedAt: string | null;
+  /** Deferred Amazon marketplace fees, used for tracker profit until released. */
+  amazonFeesDeferred?: number | null;
+  /** Deferred Amazon advertising fees. */
+  amazonAdsFeeDeferred?: number | null;
+  /** released when amazonFeesActual is set; deferred when only deferred fees exist. */
+  amazonFeeStatus?: "deferred" | "released" | null;
+  amazonFeesDeferredSyncedAt?: string | null;
+  /** VAT-inclusive Amazon label cost, net of label refunds. */
+  amazonLabelCost?: number | null;
+  amazonLabelStatus?: "deferred" | "released" | null;
+  amazonLabelSyncedAt?: string | null;
+  amazonPostageSource?:
+    | "amazon_label"
+    | "amazon_label_deferred"
+    | "flat_2_69"
+    | "shopify_label"
+    | "manual"
+    | "fba"
+    | "none"
+    | null;
+  amazonFba?: boolean | null;
+  /** VAT-inclusive Amazon return-label cost. Not outbound postage. */
+  amazonReturnLabelCost?: number | null;
+  amazonReturnLabelStatus?: "deferred" | "released" | null;
+  /** Dry-run only: apply the new Amazon rules even before the cutoff. */
+  ignoreAmazonFeesPostageCutoff?: boolean;
   /** Actual Temu service/platform fees from Temu finance (GBP, tax inclusive where applicable). */
   temuFeesActual: number | null;
   /** Actual Temu adjustments such as delayed fulfilment deductions (GBP). */
@@ -126,7 +152,7 @@ export type StoredOrder = {
   /** When Shopify recorded delivery (fulfillment event or update time). */
   deliveredAt: string | null;
   itemCount: number;
-  /** Amazon marketplace fee from Finances when available, otherwise 18.5% of revenue. */
+  /** Amazon marketplace fee from Finances when released or deferred fees are known. */
   platformFee: number | null;
   /** Total cost (product + postage + platform fees). */
   cost: number | null;

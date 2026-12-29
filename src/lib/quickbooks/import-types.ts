@@ -17,6 +17,7 @@ export type OrderJournalDraft = {
   marketplaceOrderId: string;
   shopifyId: number;
   orderNumber: string;
+  createdAt?: string;
   txnDate: string;
   docNumber: string;
   entryKind: "sale" | "reversal";

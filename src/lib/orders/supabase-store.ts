@@ -14,6 +14,8 @@ import {
   type SkuDefaultSourceOrder,
 } from "@/lib/orders/sku-cost-defaults";
 import { shippingAddressFingerprint, shippingAddressFromFields, shippingAddressToFields, mergeShippingAddressOnSync } from "@/lib/orders/shipping-address";
+import { isAmazonFeesPostageInScope } from "@/lib/orders/amazon-fees-postage-cutoff";
+import { readAmazonFinancialFields } from "@/lib/orders/amazon-profit";
 import { getSalesChannel } from "@/lib/orders/channel";
 import { parseEbayUsernameForOrder } from "@/lib/orders/ebay-buyer";
 import { resolveLineItemSkuForDisplay } from "@/lib/orders/line-item-sku";
@@ -30,7 +32,7 @@ type LineItemRow = Database["public"]["Tables"]["order_line_items"]["Row"];
 const BATCH_SIZE = 100;
 const EXISTING_ORDER_PAGE_SIZE = 1000;
 const EXISTING_ORDER_COLUMNS =
-  "shopify_id, buyer_name, ebay_username, ebay_order_id, amazon_order_id, temu_order_id, amazon_deliver_by_at, ebay_deliver_by_at, ebay_fees_actual, ebay_ads_fee_actual, ebay_fees_synced_at, amazon_fees_actual, amazon_ads_fee_actual, amazon_fees_synced_at, temu_fees_actual, temu_adjustment_actual, temu_fees_synced_at, product_cost, product_cost_manual, shipping_label_cost, shipping_label_gid, ebay_fee_rate, ebay_ads_fee_rate, shipping_address1, shipping_address2, shipping_city, shipping_province, shipping_zip, shipping_country, shipping_country_code, shipping_phone, latitude, longitude, geocode_region, geocoded_at, revenue, subtotal, tax, shipping_charged, tags, tracking_numbers, shipping_carrier, financial_status, refund_amount, refunded_at";
+  "shopify_id, buyer_name, ebay_username, ebay_order_id, amazon_order_id, temu_order_id, amazon_deliver_by_at, ebay_deliver_by_at, ebay_fees_actual, ebay_ads_fee_actual, ebay_fees_synced_at, amazon_fees_actual, amazon_ads_fee_actual, amazon_fees_synced_at, amazon_fees_deferred, amazon_ads_fee_deferred, amazon_fee_status, amazon_fees_deferred_synced_at, amazon_label_cost, amazon_label_status, amazon_label_synced_at, amazon_postage_source, amazon_fba, temu_fees_actual, temu_adjustment_actual, temu_fees_synced_at, product_cost, product_cost_manual, shipping_label_cost, shipping_label_gid, ebay_fee_rate, ebay_ads_fee_rate, shipping_address1, shipping_address2, shipping_city, shipping_province, shipping_zip, shipping_country, shipping_country_code, shipping_phone, latitude, longitude, geocode_region, geocoded_at, revenue, subtotal, tax, shipping_charged, tags, tracking_numbers, shipping_carrier, financial_status, refund_amount, refunded_at";
 
 async function fetchExistingOrderRows(
   supabase: ReturnType<typeof createSupabaseAdmin>,
@@ -89,13 +91,13 @@ async function fetchExistingOrderRows(
   for (let from = 0; from < 50000; from += EXISTING_ORDER_PAGE_SIZE) {
     const { data, error } = await supabase
       .from("orders")
-      .select(EXISTING_ORDER_COLUMNS)
+      .select(EXISTING_ORDER_COLUMNS as "*")
       .order("shopify_id", { ascending: true })
       .range(from, from + EXISTING_ORDER_PAGE_SIZE - 1);
     if (error) {
       throw new Error(error.message);
     }
-    const page = data ?? [];
+    const page = (data ?? []) as typeof rows;
     rows.push(...page);
     if (page.length < EXISTING_ORDER_PAGE_SIZE) break;
   }
@@ -141,6 +143,17 @@ function orderToRow(order: StoredOrder, syncedAt: string): OrderRow {
     amazon_fees_actual: order.amazonFeesActual,
     amazon_ads_fee_actual: order.amazonAdsFeeActual,
     amazon_fees_synced_at: order.amazonFeesSyncedAt,
+    amazon_fees_deferred: order.amazonFeesDeferred ?? null,
+    amazon_ads_fee_deferred: order.amazonAdsFeeDeferred ?? null,
+    amazon_fee_status: order.amazonFeeStatus ?? null,
+    amazon_fees_deferred_synced_at: order.amazonFeesDeferredSyncedAt ?? null,
+    amazon_label_cost: order.amazonLabelCost ?? null,
+    amazon_label_status: order.amazonLabelStatus ?? null,
+    amazon_label_synced_at: order.amazonLabelSyncedAt ?? null,
+    amazon_postage_source: order.amazonPostageSource ?? null,
+    amazon_fba: order.amazonFba ?? null,
+    amazon_return_label_cost: order.amazonReturnLabelCost ?? null,
+    amazon_return_label_status: order.amazonReturnLabelStatus ?? null,
     temu_fees_actual: order.temuFeesActual,
     temu_adjustment_actual: order.temuAdjustmentActual,
     temu_fees_synced_at: order.temuFeesSyncedAt,
@@ -156,7 +169,7 @@ function orderToRow(order: StoredOrder, syncedAt: string): OrderRow {
     cost: order.cost,
     profit: order.profit,
     synced_at: syncedAt,
-  };
+  } as OrderRow;
 }
 
 function rowToOrder(
@@ -215,6 +228,7 @@ function rowToOrder(
         ? Number(row.amazon_ads_fee_actual)
         : null,
     amazonFeesSyncedAt: row.amazon_fees_synced_at ?? null,
+    ...readAmazonFinancialFields(row),
     temuFeesActual:
       row.temu_fees_actual != null ? Number(row.temu_fees_actual) : null,
     temuAdjustmentActual:
@@ -573,6 +587,72 @@ export async function saveOrdersToSupabase(
             : null),
         amazonFeesSyncedAt:
           order.amazonFeesSyncedAt ?? previous?.amazon_fees_synced_at ?? null,
+        ...readAmazonFinancialFields({
+          amazon_fees_deferred:
+            order.amazonFeesDeferred ??
+            (previous as { amazon_fees_deferred?: number | null } | undefined)
+              ?.amazon_fees_deferred ??
+            null,
+          amazon_ads_fee_deferred:
+            order.amazonAdsFeeDeferred ??
+            (previous as { amazon_ads_fee_deferred?: number | null } | undefined)
+              ?.amazon_ads_fee_deferred ??
+            null,
+          amazon_fee_status:
+            order.amazonFeeStatus ??
+            (previous as { amazon_fee_status?: string | null } | undefined)
+              ?.amazon_fee_status ??
+            null,
+          amazon_fees_deferred_synced_at:
+            order.amazonFeesDeferredSyncedAt ??
+            (
+              previous as
+                | { amazon_fees_deferred_synced_at?: string | null }
+                | undefined
+            )?.amazon_fees_deferred_synced_at ??
+            null,
+          amazon_label_cost:
+            order.amazonLabelCost ??
+            (previous as { amazon_label_cost?: number | null } | undefined)
+              ?.amazon_label_cost ??
+            null,
+          amazon_label_status:
+            order.amazonLabelStatus ??
+            (previous as { amazon_label_status?: string | null } | undefined)
+              ?.amazon_label_status ??
+            null,
+          amazon_label_synced_at:
+            order.amazonLabelSyncedAt ??
+            (previous as { amazon_label_synced_at?: string | null } | undefined)
+              ?.amazon_label_synced_at ??
+            null,
+          amazon_postage_source:
+            order.amazonPostageSource ??
+            (previous as { amazon_postage_source?: string | null } | undefined)
+              ?.amazon_postage_source ??
+            null,
+          amazon_fba:
+            order.amazonFba ??
+            (previous as { amazon_fba?: boolean | null } | undefined)
+              ?.amazon_fba ??
+            null,
+          amazon_return_label_cost:
+            order.amazonReturnLabelCost ??
+            (
+              previous as
+                | { amazon_return_label_cost?: number | null }
+                | undefined
+            )?.amazon_return_label_cost ??
+            null,
+          amazon_return_label_status:
+            order.amazonReturnLabelStatus ??
+            (
+              previous as
+                | { amazon_return_label_status?: string | null }
+                | undefined
+            )?.amazon_return_label_status ??
+            null,
+        }),
         temuFeesActual:
           order.temuFeesActual ??
           (previous?.temu_fees_actual != null
@@ -761,6 +841,11 @@ export async function updateOrderCostsInSupabase(
       updates.shippingLabelCost !== undefined
         ? updates.shippingLabelCost
         : existing.shippingLabelCost,
+    amazonPostageSource:
+      updates.shippingLabelCost !== undefined &&
+      isAmazonFeesPostageInScope(existing.createdAt)
+        ? "manual"
+        : existing.amazonPostageSource,
     shippingLabelGid:
       updates.shippingLabelGid !== undefined
         ? updates.shippingLabelGid
@@ -784,9 +869,10 @@ export async function updateOrderCostsInSupabase(
       shipping_label_gid: updated.shippingLabelGid,
       product_cost: updated.productCost,
       product_cost_manual: updated.productCostManual,
+      amazon_postage_source: updated.amazonPostageSource ?? null,
       cost: updated.cost,
       profit: updated.profit,
-    })
+    } as never)
     .eq("shopify_id", shopifyId);
 
   if (error) {

@@ -204,7 +204,7 @@ function looksLikeFeeType(breakdownType: string): boolean {
     return false;
   }
 
-  return /fee|commission|fba|storage|sponsor|advertis|subscription|closingfee|refundcommission|servicefee|csba/i.test(
+  return /fee|commission|fba|storage|sponsor|advertis|subscription|closingfee|refundcommission|servicefee|csba|shippinghb/i.test(
     type,
   );
 }
@@ -337,13 +337,15 @@ function walkBreakdowns(
 
 function extractFeesFromTransaction(
   transaction: AmazonTransaction,
+  options?: { includeDeferred?: boolean },
 ): AmazonFeeLine[] {
   const postedDate = transaction.postedDate?.trim();
   if (!postedDate) return [];
 
-  // Deferred rows later reappear as RELEASED / DEFERRED_RELEASED — skip them.
+  // Deferred rows later reappear as RELEASED / DEFERRED_RELEASED — skip them
+  // unless a caller explicitly asks to include deferred shipment fees.
   const status = transaction.transactionStatus?.trim().toUpperCase();
-  if (status === "DEFERRED") return [];
+  if (status === "DEFERRED" && !options?.includeDeferred) return [];
 
   const description =
     transaction.description?.trim() ||
@@ -416,8 +418,9 @@ function extractFeesFromTransaction(
 /** Exported for unit checks / local diagnostics. */
 export function extractAmazonFeeLinesForTest(
   transaction: AmazonTransaction,
+  options?: { includeDeferred?: boolean },
 ): AmazonFeeLine[] {
-  return extractFeesFromTransaction(transaction);
+  return extractFeesFromTransaction(transaction, options);
 }
 
 function statusRank(status: string | undefined): number {

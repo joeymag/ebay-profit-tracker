@@ -45,6 +45,12 @@ import {
   isTemuDerivedSku,
   resolveLineItemSkuForDisplay,
 } from "@/lib/orders/line-item-sku";
+import { isAmazonFeesPostageInScope } from "@/lib/orders/amazon-fees-postage-cutoff";
+import {
+  amazonPostageSourceLabel,
+  resolveAmazonTrackerFee,
+  resolveAmazonTrackerPostage,
+} from "@/lib/orders/amazon-profit";
 import {
   computeEbayFees,
   formatAmazonFeeLabel,
@@ -139,14 +145,23 @@ export function OrderDetailView({
 
   const settledTemu = isSettledTemuProfitOrder(order);
   const displayPostage = orderDisplayPostage(order);
+  const amazonInScope = isAmazon && isAmazonFeesPostageInScope(order.createdAt);
+  const amazonFee = isAmazon ? resolveAmazonTrackerFee(order) : null;
+  const amazonPostage = amazonInScope
+    ? resolveAmazonTrackerPostage(order)
+    : null;
   const platformFeeLabel =
     order.platformFee != null && order.platformFee > 0 && !isEbay
       ? isTemu
         ? settledTemu
           ? `Temu fee (${temuFeeDisplayNote(order)})`
           : "Temu fee"
-        : formatAmazonFeeLabel(order.amazonFeesActual != null)
-      : null;
+        : amazonInScope
+          ? formatAmazonFeeLabel(true, amazonFee?.status === "deferred")
+          : formatAmazonFeeLabel(order.amazonFeesActual != null)
+      : amazonInScope && amazonFee?.status === "none"
+        ? "Amazon fee"
+        : null;
   const productCostBreakdown = getProductCostBreakdown(order);
   const costsIncomplete = isOrderCostsIncomplete(order);
   const missingCosts = getMissingOrderCosts(order);
@@ -482,7 +497,7 @@ export function OrderDetailView({
         <AmazonOrderCostsForm
           shopifyId={order.shopifyId}
           currency={currency}
-          initialPostageCost={order.shippingLabelCost}
+          initialPostageCost={displayPostage}
           initialProductCost={order.productCost}
         />
       ) : isTemu || isOther ? (
@@ -498,7 +513,7 @@ export function OrderDetailView({
       <BuyShippingLabelCard
         shopifyId={order.shopifyId}
         alreadyHasPostage={
-          order.shippingLabelCost != null && order.shippingLabelCost > 0
+          displayPostage != null && displayPostage > 0
         }
         shippingLabelGid={order.shippingLabelGid}
       />
@@ -663,7 +678,30 @@ export function OrderDetailView({
               {platformFeeLabel ? (
                 <DetailRow
                   label={platformFeeLabel}
-                  value={formatMoney(order.platformFee!, currency)}
+                  value={
+                    order.platformFee != null
+                      ? formatMoney(order.platformFee, currency)
+                      : "—"
+                  }
+                />
+              ) : null}
+              {amazonInScope && order.amazonFba ? (
+                <DetailRow label="Fulfilment" value="FBA" />
+              ) : null}
+              {amazonInScope && amazonPostage ? (
+                <DetailRow
+                  label="Postage source"
+                  value={
+                    amazonPostageSourceLabel(amazonPostage.source) ?? "—"
+                  }
+                />
+              ) : null}
+              {amazonInScope &&
+              order.amazonReturnLabelCost != null &&
+              order.amazonReturnLabelCost > 0 ? (
+                <DetailRow
+                  label="Return postage"
+                  value={formatMoney(order.amazonReturnLabelCost, currency)}
                 />
               ) : null}
               <DetailRow

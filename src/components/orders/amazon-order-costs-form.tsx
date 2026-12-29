@@ -6,7 +6,6 @@ import { Check, Loader2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { formatAmazonFeeLabel } from "@/lib/orders/platform-fees";
 import {
   PRODUCT_COST_VAT_RATE,
 } from "@/lib/orders/product-cost-vat";
@@ -110,8 +109,7 @@ export function AmazonOrderCostsForm({
           Enter product cost ex-VAT and postage. Product cost adds{" "}
           {(PRODUCT_COST_VAT_RATE * 100).toFixed(0)}% VAT for profit
           calculations. Amazon fees come from Amazon when they have been
-          synced; otherwise {formatAmazonFeeLabel()} is calculated from order
-          revenue.
+          synced. If Amazon has not returned a fee yet, the fee stays blank.
         </p>
       </div>
 

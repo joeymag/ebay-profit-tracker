@@ -156,7 +156,7 @@ export function CostBreakdownCard({
     ...(amazonPlatformFee > 0
       ? [
           {
-            label: formatAmazonFeeLabel(),
+            label: formatAmazonFeeLabel(true),
             amount: amazonPlatformFee,
             hint: `${summary.ordersWithAmazonPlatformFee} Amazon orders`,
             barClass: "bg-yellow-500",
@@ -264,7 +264,7 @@ export function CostBreakdownCard({
                 ) : null}
                 {amazonPlatformFee > 0 ? (
                   <div className="flex justify-between gap-4">
-                    <dt className="text-muted-foreground">{formatAmazonFeeLabel()}</dt>
+                    <dt className="text-muted-foreground">{formatAmazonFeeLabel(true)}</dt>
                     <dd className="tabular-nums">
                       −{formatMoney(amazonPlatformFee, currency)}
                     </dd>

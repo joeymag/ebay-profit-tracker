@@ -1,3 +1,9 @@
+import { isAmazonFeesPostageInScope } from "@/lib/orders/amazon-fees-postage-cutoff";
+import {
+  isAmazonProfitOrder,
+  resolveAmazonTrackerFee,
+  resolveAmazonTrackerPostage,
+} from "@/lib/orders/amazon-profit";
 import { getSalesChannel } from "@/lib/orders/channel";
 import type { StoredOrder } from "@/lib/orders/types";
 import {
@@ -16,6 +22,19 @@ export type CostCompletenessInput = Pick<
   | "ebayAdsFeeActual"
 > & {
   amazonFeesActual?: number | null;
+  amazonFeesDeferred?: number | null;
+  amazonLabelCost?: number | null;
+  amazonLabelStatus?: StoredOrder["amazonLabelStatus"];
+  amazonPostageSource?: StoredOrder["amazonPostageSource"];
+  amazonFba?: boolean | null;
+  amazonReturnLabelCost?: number | null;
+  ignoreAmazonFeesPostageCutoff?: boolean;
+  shippingLabelGid?: string | null;
+  fulfillmentStatus?: string | null;
+  cancelledAt?: string | null;
+  financialStatus?: string | null;
+  trackingNumbers?: string[] | null;
+  shipmentStatus?: string | null;
   temuFeesActual?: number | null;
   temuAdjustmentActual?: number | null;
   /** When omitted, missing eBay order ID is not reported (e.g. pricing helpers). */
@@ -36,9 +55,21 @@ export type OrderCostFieldStatus = {
   postageMissing: boolean;
   ebayFeeMissing: boolean;
   ebayAdsFeeMissing: boolean;
+  amazonFeeMissing: boolean;
 };
 
 function postageMissingForOrder(order: CostCompletenessInput): boolean {
+  if (isAmazonProfitOrder(order)) {
+    if (
+      !isAmazonFeesPostageInScope(
+        order.createdAt,
+        Boolean(order.ignoreAmazonFeesPostageCutoff),
+      )
+    ) {
+      return order.shippingLabelCost == null;
+    }
+    return resolveAmazonTrackerPostage(order).postage == null;
+  }
   if (!isTemuProfitFixOrder(order)) {
     return order.shippingLabelCost == null;
   }
@@ -66,6 +97,13 @@ export function getOrderCostFieldStatus(
     postageMissing: postageMissingForOrder(order),
     ebayFeeMissing: isEbay && !ebayOrderIdMissing && !hasActualEbayFees,
     ebayAdsFeeMissing: false,
+    amazonFeeMissing:
+      isAmazonProfitOrder(order) &&
+      isAmazonFeesPostageInScope(
+        order.createdAt,
+        Boolean(order.ignoreAmazonFeesPostageCutoff),
+      ) &&
+      resolveAmazonTrackerFee(order).fee == null,
   };
 }
 
@@ -79,6 +117,10 @@ export function getMissingOrderCosts(order: CostCompletenessInput): string[] {
 
   if (status.postageMissing) {
     missingCosts.push("Postage cost");
+  }
+
+  if (status.amazonFeeMissing) {
+    missingCosts.push("Amazon fee");
   }
 
   if (status.ebayOrderIdMissing) {

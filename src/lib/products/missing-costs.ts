@@ -56,6 +56,25 @@ export type MissingCostOrderInput = {
   ebayFeesActual: number | null;
   ebayAdsFeeActual: number | null;
   amazonFeesActual: number | null;
+  amazonFeesDeferred?: number | null;
+  amazonLabelCost?: number | null;
+  amazonLabelStatus?: "deferred" | "released" | null;
+  amazonPostageSource?:
+    | "amazon_label"
+    | "amazon_label_deferred"
+    | "flat_2_69"
+    | "shopify_label"
+    | "manual"
+    | "fba"
+    | "none"
+    | null;
+  amazonFba?: boolean | null;
+  amazonReturnLabelCost?: number | null;
+  amazonReturnLabelStatus?: "deferred" | "released" | null;
+  fulfillmentStatus?: string | null;
+  shippingLabelGid?: string | null;
+  trackingNumbers?: string[] | null;
+  shipmentStatus?: string | null;
   temuFeesActual: number | null;
   temuAdjustmentActual: number | null;
   ebayOrderId: string | null;
@@ -562,7 +581,7 @@ function toStoredOrder(order: MissingCostOrderInput): StoredOrder {
     createdAt: order.createdAt,
     cancelledAt: order.cancelledAt,
     financialStatus: order.financialStatus,
-    fulfillmentStatus: null,
+    fulfillmentStatus: order.fulfillmentStatus ?? null,
     tags: order.tags,
     buyerName: null,
     ebayUsername: null,
@@ -584,13 +603,20 @@ function toStoredOrder(order: MissingCostOrderInput): StoredOrder {
     tax: 0,
     shippingCharged: 0,
     shippingLabelCost: order.shippingLabelCost,
-    shippingLabelGid: null,
+    shippingLabelGid: order.shippingLabelGid ?? null,
     ebayFeeRate: order.ebayFeeRate,
     ebayAdsFeeRate: order.ebayAdsFeeRate,
     ebayFeesActual: order.ebayFeesActual,
     ebayAdsFeeActual: order.ebayAdsFeeActual,
     ebayFeesSyncedAt: null,
     amazonFeesActual: order.amazonFeesActual,
+    amazonFeesDeferred: order.amazonFeesDeferred ?? null,
+    amazonLabelCost: order.amazonLabelCost ?? null,
+    amazonLabelStatus: order.amazonLabelStatus ?? null,
+    amazonPostageSource: order.amazonPostageSource ?? null,
+    amazonFba: order.amazonFba ?? null,
+    amazonReturnLabelCost: order.amazonReturnLabelCost ?? null,
+    amazonReturnLabelStatus: order.amazonReturnLabelStatus ?? null,
     amazonAdsFeeActual: null,
     amazonFeesSyncedAt: null,
     temuFeesActual: order.temuFeesActual,
@@ -600,9 +626,9 @@ function toStoredOrder(order: MissingCostOrderInput): StoredOrder {
     productCostManual: order.productCostManual,
     shippingService: null,
     shippingCarrier: null,
-    trackingNumbers: [],
+    trackingNumbers: order.trackingNumbers ?? [],
     trackingUrl: null,
-    shipmentStatus: null,
+    shipmentStatus: order.shipmentStatus ?? null,
     deliveredAt: null,
     itemCount: order.lineItems.length,
     cost: null,

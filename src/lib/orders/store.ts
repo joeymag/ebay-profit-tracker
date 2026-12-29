@@ -7,6 +7,7 @@ import {
   buildSkuCostDefaultsFromOrders,
 } from "@/lib/orders/sku-cost-defaults";
 import { parseEbayUsernameForOrder } from "@/lib/orders/ebay-buyer";
+import { isAmazonFeesPostageInScope } from "@/lib/orders/amazon-fees-postage-cutoff";
 import { withComputedFinancials } from "@/lib/orders/financials";
 import {
   excludeDeletedOrders,
@@ -214,6 +215,31 @@ async function saveOrdersToJson(
             previous?.amazonAdsFeeActual ?? order.amazonAdsFeeActual ?? null,
           amazonFeesSyncedAt:
             previous?.amazonFeesSyncedAt ?? order.amazonFeesSyncedAt ?? null,
+          amazonFeesDeferred:
+            previous?.amazonFeesDeferred ?? order.amazonFeesDeferred ?? null,
+          amazonAdsFeeDeferred:
+            previous?.amazonAdsFeeDeferred ?? order.amazonAdsFeeDeferred ?? null,
+          amazonFeeStatus:
+            previous?.amazonFeeStatus ?? order.amazonFeeStatus ?? null,
+          amazonFeesDeferredSyncedAt:
+            previous?.amazonFeesDeferredSyncedAt ??
+            order.amazonFeesDeferredSyncedAt ??
+            null,
+          amazonLabelCost:
+            previous?.amazonLabelCost ?? order.amazonLabelCost ?? null,
+          amazonLabelStatus:
+            previous?.amazonLabelStatus ?? order.amazonLabelStatus ?? null,
+          amazonLabelSyncedAt:
+            previous?.amazonLabelSyncedAt ?? order.amazonLabelSyncedAt ?? null,
+          amazonPostageSource:
+            previous?.amazonPostageSource ?? order.amazonPostageSource ?? null,
+          amazonFba: previous?.amazonFba ?? order.amazonFba ?? null,
+          amazonReturnLabelCost:
+            previous?.amazonReturnLabelCost ?? order.amazonReturnLabelCost ?? null,
+          amazonReturnLabelStatus:
+            previous?.amazonReturnLabelStatus ??
+            order.amazonReturnLabelStatus ??
+            null,
           temuFeesActual:
             previous?.temuFeesActual ?? order.temuFeesActual ?? null,
           temuAdjustmentActual:
@@ -381,6 +407,11 @@ export async function updateOrderCosts(
       updates.shippingLabelCost !== undefined
         ? updates.shippingLabelCost
         : existing.shippingLabelCost,
+    amazonPostageSource:
+      updates.shippingLabelCost !== undefined &&
+      isAmazonFeesPostageInScope(existing.createdAt)
+        ? "manual"
+        : existing.amazonPostageSource,
     shippingLabelGid:
       updates.shippingLabelGid !== undefined
         ? updates.shippingLabelGid

@@ -14,7 +14,7 @@ import { temuManualPostageOverride } from "@/lib/temu/manual-postage-overrides";
 import { createSupabaseAdmin } from "@/lib/supabase/client";
 
 const ORDER_COLUMNS =
-  "shopify_id, order_number, created_at, cancelled_at, financial_status, ebay_order_id, amazon_order_id, temu_order_id, currency, revenue, refund_amount, subtotal, tax, shipping_charged, shipping_label_cost, ebay_fees_actual, ebay_ads_fee_actual, amazon_fees_actual, amazon_ads_fee_actual, temu_fees_actual, temu_adjustment_actual, temu_payout_actual, temu_retail_gross, temu_settled_at, tags";
+  "shopify_id, order_number, created_at, cancelled_at, financial_status, ebay_order_id, amazon_order_id, temu_order_id, currency, revenue, refund_amount, subtotal, tax, shipping_charged, shipping_label_cost, ebay_fees_actual, ebay_ads_fee_actual, amazon_fees_actual, amazon_ads_fee_actual, amazon_label_status, amazon_fba, amazon_postage_source, temu_fees_actual, temu_adjustment_actual, temu_payout_actual, temu_retail_gross, temu_settled_at, tags";
 
 type OrderRow = {
   shopify_id: number;
@@ -36,6 +36,9 @@ type OrderRow = {
   ebay_ads_fee_actual: number | string | null;
   amazon_fees_actual: number | string | null;
   amazon_ads_fee_actual: number | string | null;
+  amazon_label_status?: string | null;
+  amazon_fba?: boolean | null;
+  amazon_postage_source?: string | null;
   temu_fees_actual: number | string | null;
   temu_adjustment_actual: number | string | null;
   temu_payout_actual: number | string | null;
@@ -65,6 +68,13 @@ function toSourceOrder(row: OrderRow): SourceOrder {
     ebayAdsFeeActual: asMoney(row.ebay_ads_fee_actual),
     amazonFeesActual: asMoney(row.amazon_fees_actual),
     amazonAdsFeeActual: asMoney(row.amazon_ads_fee_actual),
+    amazonLabelStatus:
+      row.amazon_label_status === "deferred" ||
+      row.amazon_label_status === "released"
+        ? row.amazon_label_status
+        : null,
+    amazonFba: row.amazon_fba ?? null,
+    amazonPostageSource: row.amazon_postage_source ?? null,
     temuFeesActual: asMoney(row.temu_fees_actual),
     temuAdjustmentActual: asMoney(row.temu_adjustment_actual),
     temuPayoutActual: asMoney(row.temu_payout_actual),
@@ -294,7 +304,7 @@ export async function loadChannelOrders(options: {
     const to = Math.min(from + pageSize, hardLimit) - 1;
     let query = supabase
       .from("orders")
-      .select(ORDER_COLUMNS)
+      .select(ORDER_COLUMNS as "*")
       .not(column, "is", null)
       .neq(column, "")
       .order("created_at", { ascending: false })
@@ -312,7 +322,7 @@ export async function loadChannelOrders(options: {
 
     const { data, error } = await query;
     if (error) throw new Error(error.message);
-    const page = (data ?? []) as OrderRow[];
+    const page = (data ?? []) as unknown as OrderRow[];
     rows.push(...page);
     if (page.length < to - from + 1) break;
     if (options.limit != null && rows.length >= options.limit) break;
@@ -333,12 +343,12 @@ export async function loadUnidentifiedOrders(): Promise<UnidentifiedOrder[]> {
   for (let from = 0; from < 10000; from += pageSize) {
     const { data, error } = await supabase
       .from("orders")
-      .select(ORDER_COLUMNS)
+      .select(ORDER_COLUMNS as "*")
       .order("created_at", { ascending: false })
       .range(from, from + pageSize - 1);
 
     if (error) throw new Error(error.message);
-    const page = (data ?? []) as OrderRow[];
+    const page = (data ?? []) as unknown as OrderRow[];
     for (const row of page) {
       const hasChannelId =
         Boolean(row.ebay_order_id?.trim()) ||

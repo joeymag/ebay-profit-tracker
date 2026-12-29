@@ -1,3 +1,4 @@
+import { readAmazonFinancialFields } from "@/lib/orders/amazon-profit";
 import { withComputedFinancials } from "@/lib/orders/financials";
 import { parseEbayUsernameForOrder } from "@/lib/orders/ebay-buyer";
 import { resolveLineItemSkuForDisplay } from "@/lib/orders/line-item-sku";
@@ -181,6 +182,7 @@ export async function recalculateAllOrderProductCosts(
             ? Number(row.amazon_ads_fee_actual)
             : null,
         amazonFeesSyncedAt: row.amazon_fees_synced_at ?? null,
+        ...readAmazonFinancialFields(row),
         temuFeesActual:
           row.temu_fees_actual != null ? Number(row.temu_fees_actual) : null,
         temuAdjustmentActual:

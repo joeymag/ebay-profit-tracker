@@ -1,3 +1,8 @@
+import {
+  amazonReturnPostage,
+  isAmazonProfitOrder,
+  resolveAmazonTrackerPostage,
+} from "@/lib/orders/amazon-profit";
 import { isOrderCostsIncomplete, type CostCompletenessInput } from "@/lib/orders/cost-completeness";
 import { effectiveProductCost } from "@/lib/orders/product-cost-vat";
 import { computePlatformFee } from "@/lib/orders/platform-fees";
@@ -23,6 +28,14 @@ export type OrderFinancialsInput = CostCompletenessInput &
     temuSettlementRefund?: number | null;
     temuLabelSignedTotals?: number[] | null;
     temuAdjustmentActual?: number | null;
+    amazonFeesDeferred?: number | null;
+    amazonFeeStatus?: StoredOrder["amazonFeeStatus"];
+    amazonLabelCost?: number | null;
+    amazonLabelStatus?: StoredOrder["amazonLabelStatus"];
+    amazonPostageSource?: StoredOrder["amazonPostageSource"];
+    amazonFba?: boolean | null;
+    amazonReturnLabelCost?: number | null;
+    ignoreAmazonFeesPostageCutoff?: boolean;
   };
 
 function computeLegacyOrderFinancials(
@@ -38,6 +51,12 @@ function computeLegacyOrderFinancials(
     order.amazonFeesActual,
     order.temuFeesActual,
     order.temuAdjustmentActual,
+    order.amazonFeesDeferred,
+    order.createdAt,
+    Boolean(
+      (order as { ignoreAmazonFeesPostageCutoff?: boolean })
+        .ignoreAmazonFeesPostageCutoff,
+    ),
   );
 
   if (isOrderCostsIncomplete(order)) {
@@ -45,10 +64,20 @@ function computeLegacyOrderFinancials(
   }
 
   const productCostTotal = effectiveProductCost(order.productCost, order.tags);
+  const amazonPostage = isAmazonProfitOrder(order)
+    ? resolveAmazonTrackerPostage(order).postage
+    : order.shippingLabelCost;
+  if (isAmazonProfitOrder(order) && (platformFee == null || amazonPostage == null)) {
+    return { platformFee, cost: null, profit: null };
+  }
 
+  const returnPostage = isAmazonProfitOrder(order)
+    ? amazonReturnPostage(order)
+    : 0;
   const cost =
     (productCostTotal ?? 0) +
-    (order.shippingLabelCost ?? 0) +
+    (amazonPostage ?? 0) +
+    returnPostage +
     (platformFee ?? 0);
   const profit = orderNetRevenue({
     revenue: order.revenue,
@@ -88,6 +117,8 @@ export function computeOrderFinancials(
     order.amazonFeesActual,
     order.temuFeesActual,
     order.temuAdjustmentActual,
+    order.amazonFeesDeferred,
+    order.createdAt,
   );
 
   const postage = resolveTemuProfitPostage(order);
@@ -155,8 +186,23 @@ export function orderDisplayPostage(
     | "temuSettlementPaymentExists"
     | "temuLabelSignedTotals"
     | "temuPostageGross"
+    | "amazonFeesActual"
+    | "amazonFeesDeferred"
+    | "amazonLabelCost"
+    | "amazonLabelStatus"
+    | "amazonPostageSource"
+    | "amazonFba"
+    | "shippingLabelGid"
+    | "fulfillmentStatus"
+    | "cancelledAt"
+    | "financialStatus"
+    | "trackingNumbers"
+    | "shipmentStatus"
   >,
 ): number | null {
+  if (isAmazonProfitOrder(order)) {
+    return resolveAmazonTrackerPostage(order).postage;
+  }
   if (!isTemuProfitFixOrder(order)) {
     return order.shippingLabelCost;
   }

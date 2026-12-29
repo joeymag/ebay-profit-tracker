@@ -33,6 +33,10 @@ type OrderRow = {
   product_cost: number | null;
   product_cost_manual: boolean | null;
   shipping_label_cost: number | null;
+  shipping_label_gid?: string | null;
+  fulfillment_status?: string | null;
+  tracking_numbers?: string[] | null;
+  shipment_status?: string | null;
   revenue: number;
   refund_amount: number | null;
   ebay_fee_rate: number | null;
@@ -40,6 +44,11 @@ type OrderRow = {
   ebay_fees_actual: number | null;
   ebay_ads_fee_actual: number | null;
   amazon_fees_actual: number | null;
+  amazon_fees_deferred?: number | null;
+  amazon_label_cost?: number | null;
+  amazon_label_status?: string | null;
+  amazon_postage_source?: string | null;
+  amazon_fba?: boolean | null;
   temu_fees_actual: number | null;
   temu_adjustment_actual: number | null;
   ebay_order_id: string | null;
@@ -110,7 +119,7 @@ async function fetchOrdersSince(sinceIso: string): Promise<OrderRow[]> {
     const { data, error } = await supabase
       .from("orders")
       .select(
-        "shopify_id, created_at, cancelled_at, financial_status, tags, product_cost, product_cost_manual, shipping_label_cost, revenue, refund_amount, ebay_fee_rate, ebay_ads_fee_rate, ebay_fees_actual, ebay_ads_fee_actual, amazon_fees_actual, temu_fees_actual, temu_adjustment_actual, ebay_order_id",
+        "shopify_id, created_at, cancelled_at, financial_status, fulfillment_status, tags, product_cost, product_cost_manual, shipping_label_cost, shipping_label_gid, tracking_numbers, shipment_status, revenue, refund_amount, ebay_fee_rate, ebay_ads_fee_rate, ebay_fees_actual, ebay_ads_fee_actual, amazon_fees_actual, temu_fees_actual, temu_adjustment_actual, ebay_order_id",
       )
       .gte("created_at", sinceIso)
       .range(offset, offset + PAGE_SIZE - 1);
@@ -254,6 +263,10 @@ function toOrderInputs(
     productCostManual: order.product_cost_manual ?? false,
     shippingLabelCost:
       order.shipping_label_cost != null ? Number(order.shipping_label_cost) : null,
+    shippingLabelGid: order.shipping_label_gid ?? null,
+    fulfillmentStatus: order.fulfillment_status ?? null,
+    trackingNumbers: order.tracking_numbers ?? [],
+    shipmentStatus: order.shipment_status ?? null,
     revenue: Number(order.revenue),
     refundAmount: order.refund_amount != null ? Number(order.refund_amount) : 0,
     ebayFeeRate: order.ebay_fee_rate != null ? Number(order.ebay_fee_rate) : null,

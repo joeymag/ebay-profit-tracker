@@ -2,6 +2,7 @@ import {
   QUICKBOOKS_COMPANY_NAME,
   type ImportChannel,
 } from "@/lib/quickbooks/accounts";
+import { isAmazonFeesPostageInScope } from "@/lib/orders/amazon-fees-postage-cutoff";
 import { fetchAmazonOrderFees } from "@/lib/quickbooks/channel-fees";
 import {
   createJournalEntry,
@@ -70,24 +71,33 @@ async function enrichChannelFees(
   const enriched: SourceOrder[] = [];
   for (const order of orders) {
     if (channel === "amazon" && order.amazonOrderId) {
-      if (order.amazonFeesActual != null) {
-        enriched.push(order);
+      if (!isAmazonFeesPostageInScope(order.createdAt)) {
+        if (order.amazonFeesActual != null) {
+          enriched.push(order);
+          continue;
+        }
+        try {
+          const fees = await fetchAmazonOrderFees(order.amazonOrderId);
+          enriched.push({
+            ...order,
+            amazonFeesActual: fees?.fees ?? null,
+            amazonAdsFeeActual: fees?.adsFee ?? null,
+          });
+        } catch {
+          enriched.push({
+            ...order,
+            amazonFeesActual: null,
+            amazonAdsFeeActual: null,
+          });
+        }
         continue;
       }
-      try {
-        const fees = await fetchAmazonOrderFees(order.amazonOrderId);
-        enriched.push({
-          ...order,
-          amazonFeesActual: fees?.fees ?? null,
-          amazonAdsFeeActual: fees?.adsFee ?? null,
-        });
-      } catch {
-        enriched.push({
-          ...order,
-          amazonFeesActual: null,
-          amazonAdsFeeActual: null,
-        });
-      }
+      // QuickBooks uses released fees only. Deferred amounts stay off the journal.
+      enriched.push({
+        ...order,
+        amazonFeesActual: order.amazonFeesActual ?? null,
+        amazonAdsFeeActual: order.amazonAdsFeeActual ?? null,
+      });
       continue;
     }
 
@@ -102,11 +112,54 @@ async function enrichChannelFees(
   return enriched;
 }
 
+export function holdDuplicateAmazonOrderJournals(
+  drafts: OrderJournalDraft[],
+): OrderJournalDraft[] {
+  const groups = new Map<string, OrderJournalDraft[]>();
+  for (const draft of drafts) {
+    if (draft.channel !== "amazon") continue;
+    if (!isAmazonFeesPostageInScope(draft.createdAt)) continue;
+    const key = draft.marketplaceOrderId.trim();
+    if (!key) continue;
+    const list = groups.get(key) ?? [];
+    list.push(draft);
+    groups.set(key, list);
+  }
+
+  const holdShopifyIds = new Set<number>();
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    const posted = group.filter((draft) => draft.status === "already_posted");
+    const unposted = group
+      .filter((draft) => draft.status !== "already_posted")
+      .sort((a, b) => a.shopifyId - b.shopifyId);
+    if (posted.length > 0) {
+      for (const draft of unposted) holdShopifyIds.add(draft.shopifyId);
+      continue;
+    }
+    for (const draft of unposted.slice(1)) {
+      holdShopifyIds.add(draft.shopifyId);
+    }
+  }
+
+  return drafts.map((draft) => {
+    if (!holdShopifyIds.has(draft.shopifyId)) return draft;
+    const reason = `Amazon order ${draft.marketplaceOrderId} has more than one tracker copy, so this extra copy was held and not posted twice.`;
+    return {
+      ...draft,
+      status: "held",
+      holdReasons: [...draft.holdReasons, reason],
+      lines: [],
+    };
+  });
+}
+
 function mapOrders(
   orders: SourceOrder[],
   postedKeys: Set<string>,
 ): OrderJournalDraft[] {
-  return orders
+  return holdDuplicateAmazonOrderJournals(
+    orders
     .map((order) => {
       const channel = order.ebayOrderId?.trim()
         ? "ebay"
@@ -131,7 +184,8 @@ function mapOrders(
           : false,
       });
     })
-    .filter((draft): draft is OrderJournalDraft => draft != null);
+    .filter((draft): draft is OrderJournalDraft => draft != null),
+  );
 }
 
 export async function runQuickbooksImport(options?: {

@@ -1,3 +1,4 @@
+import { isAmazonFeesPostageInScope } from "@/lib/orders/amazon-fees-postage-cutoff";
 import { getSalesChannel } from "@/lib/orders/channel";
 import type { ProductCatalog } from "@/lib/products/types";
 import {
@@ -53,25 +54,39 @@ export function buildPostageCatalog(
 
 /** Postage for an Amazon order that does not already have one saved. */
 export function postageFromCatalog(
-  order: Pick<StoredOrder, "tags" | "shippingLabelCost" | "lineItems">,
+  order: Pick<
+    StoredOrder,
+    "tags" | "shippingLabelCost" | "lineItems" | "createdAt"
+  >,
   postageBySku: Map<string, number>,
 ): number | null {
+  if (getSalesChannel(order.tags) === "Amazon") {
+    if (!isAmazonFeesPostageInScope(order.createdAt)) {
+      if (order.shippingLabelCost != null) return order.shippingLabelCost;
+      if (order.lineItems.length === 0) return null;
+      let total = 0;
+      for (const item of order.lineItems) {
+        const key = resolveLineItemSkuKey(item.sku, item.title);
+        const temuKey = item.temuSku?.trim() ? normalizeSku(item.temuSku) : null;
+        const postage =
+          (key ? postageBySku.get(key) : undefined) ??
+          (temuKey ? postageBySku.get(temuKey) : undefined);
+        if (postage == null) return null;
+        total += postage;
+      }
+      return total;
+    }
+    if (
+      order.shippingLabelCost != null &&
+      (Math.abs(order.shippingLabelCost - 2.58) < 0.001 ||
+        Math.abs(order.shippingLabelCost - 2.24) < 0.001)
+    ) {
+      return null;
+    }
+    return order.shippingLabelCost;
+  }
   if (order.shippingLabelCost != null) return order.shippingLabelCost;
-  if (getSalesChannel(order.tags) !== "Amazon" || order.lineItems.length === 0) {
-    return null;
-  }
-
-  let total = 0;
-  for (const item of order.lineItems) {
-    const key = resolveLineItemSkuKey(item.sku, item.title);
-    const temuKey = item.temuSku?.trim() ? normalizeSku(item.temuSku) : null;
-    const postage =
-      (key ? postageBySku.get(key) : undefined) ??
-      (temuKey ? postageBySku.get(temuKey) : undefined);
-    if (postage == null) return null;
-    total += postage;
-  }
-  return total;
+  return null;
 }
 
 export function getLineItemUnitCost(

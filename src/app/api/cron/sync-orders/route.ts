@@ -13,6 +13,7 @@ import {
 } from "@/lib/ebay/save-live-listings";
 import { geocodePendingOrders } from "@/lib/geocoding/geocode";
 import { syncAmazonTrackingFromDatabase } from "@/lib/amazon/amazon-tracking-enrichment";
+import { syncAmazonOrderFinancials } from "@/lib/amazon/sync-order-financials";
 import {
   dispatchShopifyFromAmazonPostage,
   dispatchShopifyFromEbayPostage,
@@ -101,6 +102,27 @@ async function runAutoSync(): Promise<void> {
     );
   } catch (error) {
     console.error("[cron/sync-orders] Temu amount sync failed:", error);
+  }
+
+  try {
+    const amazonFinancials = await syncAmazonOrderFinancials({
+      timeBudgetMs: 35_000,
+    });
+    console.info(
+      "[cron/sync-orders] Amazon fees and postage sync",
+      JSON.stringify({
+        candidates: amazonFinancials.candidates,
+        updated: amazonFinancials.updated,
+        skipped: amazonFinancials.skipped,
+        stoppedEarly: amazonFinancials.stoppedEarly,
+        errors: amazonFinancials.errors.slice(0, 3),
+      }),
+    );
+  } catch (error) {
+    console.error(
+      "[cron/sync-orders] Amazon fees and postage sync failed:",
+      error,
+    );
   }
 
   try {

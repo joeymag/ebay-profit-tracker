@@ -1,3 +1,4 @@
+import { isAmazonFeesPostageInScope } from "@/lib/orders/amazon-fees-postage-cutoff";
 import { getSalesChannel } from "@/lib/orders/channel";
 import { PRODUCT_COST_VAT_RATE } from "@/lib/orders/product-cost-vat";
 import type { StoredOrder } from "@/lib/orders/types";
@@ -226,6 +227,9 @@ export function computePlatformFee(
   amazonFeesActual?: number | null,
   temuFeesActual?: number | null,
   temuAdjustmentActual?: number | null,
+  amazonFeesDeferred?: number | null,
+  createdAt?: string | null,
+  ignoreAmazonFeesPostageCutoff = false,
 ): number | null {
   const channel = getSalesChannel(tags);
 
@@ -248,7 +252,17 @@ export function computePlatformFee(
     ) {
       return amazonFeesActual;
     }
-    return revenue * AMAZON_FEE_RATE;
+    if (!isAmazonFeesPostageInScope(createdAt, ignoreAmazonFeesPostageCutoff)) {
+      return revenue * AMAZON_FEE_RATE;
+    }
+    if (
+      amazonFeesDeferred != null &&
+      Number.isFinite(amazonFeesDeferred) &&
+      amazonFeesDeferred >= 0
+    ) {
+      return amazonFeesDeferred;
+    }
+    return null;
   }
 
   if (channel === "eBay") {
@@ -264,7 +278,13 @@ export function computePlatformFee(
   return null;
 }
 
-export function formatAmazonFeeLabel(actual = false): string {
+export function formatAmazonFeeLabel(
+  actual = false,
+  pendingRelease = false,
+): string {
+  if (pendingRelease) {
+    return "Amazon fee (pending release)";
+  }
   return actual
     ? "Amazon fee"
     : `Amazon fee (${(AMAZON_FEE_RATE * 100).toFixed(1)}%)`;
