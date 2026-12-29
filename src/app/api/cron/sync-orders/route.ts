@@ -13,7 +13,11 @@ import {
 } from "@/lib/ebay/save-live-listings";
 import { geocodePendingOrders } from "@/lib/geocoding/geocode";
 import { syncAmazonTrackingFromDatabase } from "@/lib/amazon/amazon-tracking-enrichment";
-import { syncAmazonOrderFinancials } from "@/lib/amazon/sync-order-financials";
+import {
+  AMAZON_FINANCIALS_CRON_BUDGET_MS,
+  AMAZON_FINANCIALS_CRON_SKIP_AFTER_MS,
+  syncAmazonOrderFinancials,
+} from "@/lib/amazon/sync-order-financials";
 import {
   dispatchShopifyFromAmazonPostage,
   dispatchShopifyFromEbayPostage,
@@ -43,6 +47,7 @@ function isAuthorizedCron(request: Request): boolean {
 }
 
 async function runAutoSync(): Promise<void> {
+  const cronStartedAt = Date.now();
   try {
     const imported = await importMarketplaceOrders({ days: 3 });
     console.info(
@@ -102,27 +107,6 @@ async function runAutoSync(): Promise<void> {
     );
   } catch (error) {
     console.error("[cron/sync-orders] Temu amount sync failed:", error);
-  }
-
-  try {
-    const amazonFinancials = await syncAmazonOrderFinancials({
-      timeBudgetMs: 35_000,
-    });
-    console.info(
-      "[cron/sync-orders] Amazon fees and postage sync",
-      JSON.stringify({
-        candidates: amazonFinancials.candidates,
-        updated: amazonFinancials.updated,
-        skipped: amazonFinancials.skipped,
-        stoppedEarly: amazonFinancials.stoppedEarly,
-        errors: amazonFinancials.errors.slice(0, 3),
-      }),
-    );
-  } catch (error) {
-    console.error(
-      "[cron/sync-orders] Amazon fees and postage sync failed:",
-      error,
-    );
   }
 
   try {
@@ -280,6 +264,41 @@ async function runAutoSync(): Promise<void> {
       updatedSince: orderResult.updatedSince,
     }),
   );
+
+  const elapsedMs = Date.now() - cronStartedAt;
+  if (elapsedMs > AMAZON_FINANCIALS_CRON_SKIP_AFTER_MS) {
+    console.info(
+      "[cron/sync-orders] Amazon fees and postage sync skipped",
+      JSON.stringify({
+        elapsedMs,
+        skipAfterMs: AMAZON_FINANCIALS_CRON_SKIP_AFTER_MS,
+      }),
+    );
+    return;
+  }
+
+  try {
+    const amazonFinancials = await syncAmazonOrderFinancials({
+      timeBudgetMs: AMAZON_FINANCIALS_CRON_BUDGET_MS,
+    });
+    console.info(
+      "[cron/sync-orders] Amazon fees and postage sync",
+      JSON.stringify({
+        candidates: amazonFinancials.candidates,
+        checked: amazonFinancials.checked,
+        saved: amazonFinancials.saved,
+        updated: amazonFinancials.updated,
+        skipped: amazonFinancials.skipped,
+        stoppedEarly: amazonFinancials.stoppedEarly,
+        errors: amazonFinancials.errors.slice(0, 3),
+      }),
+    );
+  } catch (error) {
+    console.error(
+      "[cron/sync-orders] Amazon fees and postage sync failed:",
+      error,
+    );
+  }
 }
 
 export async function GET(request: Request) {

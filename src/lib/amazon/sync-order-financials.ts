@@ -23,8 +23,15 @@ import { isSupabaseConfigured } from "@/lib/supabase/config";
 
 export const AMAZON_FINANCIALS_DELAY_MS = 2100;
 export const AMAZON_FINANCIALS_TIME_BUDGET_MS = 35_000;
+export const AMAZON_FINANCIALS_CRON_BUDGET_MS = 15_000;
+export const AMAZON_FINANCIALS_CRON_SKIP_AFTER_MS = 270_000;
+export const AMAZON_FINANCIALS_SAVE_RESERVE_MS = 4_000;
+export const AMAZON_FINANCIALS_NO_FEE_COOLDOWN_MS = 15 * 60 * 1000;
+export const AMAZON_FINANCIALS_DEFERRED_OR_RECENT_COOLDOWN_MS = 60 * 60 * 1000;
+export const AMAZON_FINANCIALS_SETTLED_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 const WINDOW_DAYS = 14;
 const RECENT_ORDER_DAYS = 21;
+const ORDER_TRANSACTION_PAGE_LIMIT = 10;
 
 type Money = {
   currencyAmount?: number;
@@ -559,6 +566,7 @@ export function amazonOrderNeedsFinancialsRefresh(
   if (order.amazonFeesDeferred != null || order.amazonFeeStatus === "deferred") {
     return true;
   }
+  if (!order.amazonFeeStatus) return true;
   if (!order.amazonPostageSource) return true;
   if (
     order.amazonPostageSource === "none" ||
@@ -572,6 +580,125 @@ export function amazonOrderNeedsFinancialsRefresh(
     return true;
   }
   return false;
+}
+
+export function amazonFinancialsLastCheckedAt(
+  order: Pick<
+    AmazonOrderFinancialsRow,
+    "amazonFeesSyncedAt" | "amazonFeesDeferredSyncedAt" | "amazonLabelSyncedAt"
+  >,
+): number {
+  const stamps = [
+    order.amazonFeesSyncedAt,
+    order.amazonFeesDeferredSyncedAt,
+    order.amazonLabelSyncedAt,
+  ]
+    .map((value) => (value ? Date.parse(value) : Number.NaN))
+    .filter((value) => Number.isFinite(value));
+  return stamps.length ? Math.max(...stamps) : 0;
+}
+
+export function amazonFinancialsPriority(
+  order: Pick<
+    AmazonOrderFinancialsRow,
+    | "createdAt"
+    | "amazonFeesActual"
+    | "amazonFeesDeferred"
+    | "amazonFeeStatus"
+    | "amazonLabelStatus"
+  >,
+  now = Date.now(),
+): number {
+  if (order.amazonFeesActual == null && order.amazonFeesDeferred == null) {
+    return 0;
+  }
+  if (
+    order.amazonFeesDeferred != null ||
+    order.amazonFeeStatus === "deferred" ||
+    order.amazonLabelStatus === "deferred"
+  ) {
+    return 1;
+  }
+  if (!order.amazonFeeStatus) return 2;
+  const created = Date.parse(order.createdAt);
+  if (Number.isFinite(created) && now - created <= RECENT_ORDER_DAYS * 86400000) {
+    return 3;
+  }
+  return 4;
+}
+
+export function amazonFinancialsCooldownMs(
+  order: Pick<
+    AmazonOrderFinancialsRow,
+    | "createdAt"
+    | "amazonFeesActual"
+    | "amazonFeesDeferred"
+    | "amazonFeeStatus"
+    | "amazonLabelStatus"
+  >,
+  now = Date.now(),
+): number {
+  if (order.amazonFeesActual == null && order.amazonFeesDeferred == null) {
+    return AMAZON_FINANCIALS_NO_FEE_COOLDOWN_MS;
+  }
+  if (
+    order.amazonFeesDeferred != null ||
+    order.amazonFeeStatus === "deferred" ||
+    order.amazonLabelStatus === "deferred"
+  ) {
+    return AMAZON_FINANCIALS_DEFERRED_OR_RECENT_COOLDOWN_MS;
+  }
+  const created = Date.parse(order.createdAt);
+  if (Number.isFinite(created) && now - created <= RECENT_ORDER_DAYS * 86400000) {
+    return AMAZON_FINANCIALS_DEFERRED_OR_RECENT_COOLDOWN_MS;
+  }
+  return AMAZON_FINANCIALS_SETTLED_COOLDOWN_MS;
+}
+
+export function amazonFinancialsIsCoolingDown(
+  order: Pick<
+    AmazonOrderFinancialsRow,
+    | "createdAt"
+    | "amazonFeesActual"
+    | "amazonFeesDeferred"
+    | "amazonFeeStatus"
+    | "amazonLabelStatus"
+    | "amazonFeesSyncedAt"
+    | "amazonFeesDeferredSyncedAt"
+    | "amazonLabelSyncedAt"
+  >,
+  now = Date.now(),
+): boolean {
+  const lastChecked = amazonFinancialsLastCheckedAt(order);
+  if (lastChecked <= 0) return false;
+  return now - lastChecked < amazonFinancialsCooldownMs(order, now);
+}
+
+export function rankAmazonFinancialsCandidates(
+  orders: AmazonOrderFinancialsRow[],
+  now = Date.now(),
+): AmazonOrderFinancialsRow[] {
+  return [...orders]
+    .filter(
+      (order) =>
+        isAmazonFeesPostageInScope(order.createdAt) &&
+        Boolean(order.amazonOrderId?.trim()) &&
+        !amazonFinancialsIsCoolingDown(order, now),
+    )
+    .sort((left, right) => {
+      const leftNeverChecked = amazonFinancialsLastCheckedAt(left) <= 0 ? 0 : 1;
+      const rightNeverChecked = amazonFinancialsLastCheckedAt(right) <= 0 ? 0 : 1;
+      const priority =
+        amazonFinancialsPriority(left, now) - amazonFinancialsPriority(right, now);
+      if (priority !== 0) return priority;
+      if (leftNeverChecked !== rightNeverChecked) {
+        return leftNeverChecked - rightNeverChecked;
+      }
+      const checked =
+        amazonFinancialsLastCheckedAt(left) - amazonFinancialsLastCheckedAt(right);
+      if (checked !== 0) return checked;
+      return right.createdAt.localeCompare(left.createdAt);
+    });
 }
 
 async function listTransactionsWindow(
@@ -650,6 +777,74 @@ export async function listAmazonFinanceTransactions(options: {
   }
 
   return collected;
+}
+
+export type AmazonOrderTransactionsFetch = {
+  complete: boolean;
+  transactions: AmazonFinanceTransaction[];
+};
+
+export async function fetchAmazonOrderFinanceTransactions(
+  amazonOrderId: string,
+  deadline: number,
+  options?: {
+    delayMs?: number;
+    waitFn?: (ms: number) => Promise<void>;
+    now?: () => number;
+  },
+): Promise<AmazonOrderTransactionsFetch> {
+  const { marketplaceId } = getAmazonConfig();
+  const delayMs = options?.delayMs ?? AMAZON_FINANCIALS_DELAY_MS;
+  const waitFn = options?.waitFn ?? wait;
+  const now = options?.now ?? Date.now;
+  const collected: AmazonFinanceTransaction[] = [];
+  let nextToken: string | undefined;
+
+  for (let page = 0; page < ORDER_TRANSACTION_PAGE_LIMIT; page += 1) {
+    if (now() >= deadline) {
+      return { complete: false, transactions: collected };
+    }
+    if (page > 0) await waitFn(delayMs);
+    if (now() >= deadline) {
+      return { complete: false, transactions: collected };
+    }
+    let data: TransactionsResponse;
+    try {
+      data = await amazonFetch<TransactionsResponse>({
+        path: "/finances/2024-06-19/transactions",
+        query: {
+          marketplaceId,
+          relatedIdentifierName: "ORDER_ID",
+          relatedIdentifierValue: amazonOrderId,
+          nextToken,
+        },
+      });
+    } catch (error) {
+      if (!(error instanceof AmazonApiError) || error.status !== 429) {
+        throw error;
+      }
+      await waitFn(4000);
+      if (now() >= deadline) {
+        return { complete: false, transactions: collected };
+      }
+      data = await amazonFetch<TransactionsResponse>({
+        path: "/finances/2024-06-19/transactions",
+        query: {
+          marketplaceId,
+          relatedIdentifierName: "ORDER_ID",
+          relatedIdentifierValue: amazonOrderId,
+          nextToken,
+        },
+      });
+    }
+    collected.push(...(data.payload?.transactions ?? data.transactions ?? []));
+    nextToken = data.payload?.nextToken ?? data.nextToken;
+    if (!nextToken) {
+      return { complete: true, transactions: collected };
+    }
+  }
+
+  return { complete: false, transactions: collected };
 }
 
 function asMoney(value: unknown): number | null {
@@ -807,99 +1002,129 @@ export async function persistAmazonOrderFinancials(
       cost: row.cost,
       profit: row.profit,
     } as never)
-    .eq("shopify_id", row.shopifyId);
+    .eq("shopify_id", row.shopifyId)
+    .gte("created_at", AMAZON_FEES_POSTAGE_CUTOFF);
   if (error) throw new Error(error.message);
 }
+
+export async function persistAmazonOrderFinancialsTimestamps(
+  row: Pick<
+    AppliedAmazonFinancials,
+    | "shopifyId"
+    | "createdAt"
+    | "amazonFeesSyncedAt"
+    | "amazonFeesDeferredSyncedAt"
+    | "amazonLabelSyncedAt"
+  >,
+): Promise<void> {
+  if (!isAmazonFeesPostageInScope(row.createdAt)) return;
+  const supabase = createSupabaseAdmin();
+  const { error } = await supabase
+    .from("orders")
+    .update({
+      amazon_fees_synced_at: row.amazonFeesSyncedAt,
+      amazon_fees_deferred_synced_at: row.amazonFeesDeferredSyncedAt,
+      amazon_label_synced_at: row.amazonLabelSyncedAt,
+    } as never)
+    .eq("shopify_id", row.shopifyId)
+    .gte("created_at", AMAZON_FEES_POSTAGE_CUTOFF);
+  if (error) throw new Error(error.message);
+}
+
+function stampCheckedAmazonOrder(
+  order: AmazonOrderFinancialsRow,
+  syncedAt: string,
+): AmazonOrderFinancialsRow {
+  return {
+    ...order,
+    amazonFeesSyncedAt: syncedAt,
+    amazonFeesDeferredSyncedAt: syncedAt,
+    amazonLabelSyncedAt: syncedAt,
+  };
+}
+
+export type AmazonFinancialsSyncDeps = {
+  loadOrders?: () => Promise<AmazonOrderFinancialsRow[]>;
+  fetchOrderTransactions?: (
+    amazonOrderId: string,
+    deadline: number,
+  ) => Promise<AmazonOrderTransactionsFetch>;
+  persist?: (row: AppliedAmazonFinancials) => Promise<void>;
+  persistTimestamps?: (
+    row: Pick<
+      AppliedAmazonFinancials,
+      | "shopifyId"
+      | "createdAt"
+      | "amazonFeesSyncedAt"
+      | "amazonFeesDeferredSyncedAt"
+      | "amazonLabelSyncedAt"
+    >,
+  ) => Promise<void>;
+  now?: () => number;
+  waitFn?: (ms: number) => Promise<void>;
+  delayMs?: number;
+  configured?: boolean;
+};
 
 export async function syncAmazonOrderFinancials(options?: {
   timeBudgetMs?: number;
   persist?: boolean;
+  deps?: AmazonFinancialsSyncDeps;
 }): Promise<{
   candidates: number;
+  checked: number;
+  saved: number;
   updated: number;
   skipped: number;
   stoppedEarly: boolean;
   errors: string[];
 }> {
-  const persist = options?.persist !== false;
+  const persistEnabled = options?.persist !== false;
   const timeBudgetMs = options?.timeBudgetMs ?? AMAZON_FINANCIALS_TIME_BUDGET_MS;
-  const started = Date.now();
+  const now = options?.deps?.now ?? Date.now;
+  const waitFn = options?.deps?.waitFn ?? wait;
+  const delayMs = options?.deps?.delayMs ?? AMAZON_FINANCIALS_DELAY_MS;
+  const started = now();
   const deadline = started + timeBudgetMs;
+  const fetchDeadline = deadline - AMAZON_FINANCIALS_SAVE_RESERVE_MS;
+  const usingTestDeps = Boolean(options?.deps?.loadOrders);
   const errors: string[] = [];
+  const empty = {
+    candidates: 0,
+    checked: 0,
+    saved: 0,
+    updated: 0,
+    skipped: 0,
+    stoppedEarly: false,
+    errors,
+  };
 
-  if (!isSupabaseConfigured()) {
+  const configured = options?.deps?.configured ?? isSupabaseConfigured();
+  if (!configured && !options?.deps?.loadOrders) {
     return {
-      candidates: 0,
-      updated: 0,
-      skipped: 0,
-      stoppedEarly: false,
+      ...empty,
       errors: ["Supabase is not configured."],
     };
   }
 
-  const orders = await loadAmazonOrdersForFinancials();
-  const candidates = orders.filter((order) =>
-    amazonOrderNeedsFinancialsRefresh(order),
-  );
+  const orders = await (options?.deps?.loadOrders ?? loadAmazonOrdersForFinancials)();
+  const candidates = rankAmazonFinancialsCandidates(orders, started);
   if (candidates.length === 0) {
     return {
-      candidates: 0,
-      updated: 0,
+      ...empty,
       skipped: orders.length,
-      stoppedEarly: false,
-      errors,
     };
   }
 
-  const oldest = candidates.reduce((min, order) => {
-    const created = Date.parse(order.createdAt);
-    return Number.isFinite(created) ? Math.min(min, created) : min;
-  }, Date.now());
-  const postedAfter = new Date(oldest - 2 * 24 * 60 * 60 * 1000);
-  const postedBefore = new Date(Date.now() - 3 * 60 * 1000);
-
-  let transactions: AmazonFinanceTransaction[] = [];
-  try {
-    transactions = await listAmazonFinanceTransactions({
-      postedAfter,
-      postedBefore,
-      deadline,
-    });
-  } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Amazon finances list failed";
-    errors.push(message);
-    await recordAmazonFinancialsError(message);
-    return {
-      candidates: candidates.length,
-      updated: 0,
-      skipped: candidates.length,
-      stoppedEarly: Date.now() >= deadline,
-      errors,
-    };
-  }
-
-  const snapshots = new Map<string, AmazonOrderFinancialSnapshot>();
-  const uniqueIds = [
-    ...new Set(
-      candidates
-        .map((order) => order.amazonOrderId?.trim())
-        .filter((id): id is string => Boolean(id)),
-    ),
-  ];
-  for (const amazonOrderId of uniqueIds) {
-    snapshots.set(
-      amazonOrderId,
-      snapshotAmazonOrderFinancials(amazonOrderId, transactions),
-    );
-  }
-
-  const syncedAt = new Date().toISOString();
+  const syncedAt = new Date(started).toISOString();
+  let checked = 0;
+  let saved = 0;
   let updated = 0;
-  let stoppedEarly = Date.now() >= deadline;
+  let stoppedEarly = false;
+  let firstFetch = true;
 
   for (const order of candidates) {
-    if (Date.now() >= deadline) {
+    if (now() >= fetchDeadline) {
       stoppedEarly = true;
       break;
     }
@@ -910,32 +1135,94 @@ export async function syncAmazonOrderFinancials(options?: {
     if (!amazonOrderId) {
       continue;
     }
+
     try {
-      const applied = applyAmazonFinancialsToOrder(
-        order,
-        snapshots.get(amazonOrderId) ?? null,
-        syncedAt,
-      );
-      if (!applied.changed) continue;
-      if (persist) {
-        await persistAmazonOrderFinancials(applied);
+      if (!firstFetch) {
+        await waitFn(delayMs);
       }
-      updated += 1;
+      firstFetch = false;
+      if (now() >= fetchDeadline) {
+        stoppedEarly = true;
+        break;
+      }
+
+      const fetched = await (
+        options?.deps?.fetchOrderTransactions ??
+        ((id: string, until: number) =>
+          fetchAmazonOrderFinanceTransactions(id, until, {
+            now,
+            waitFn,
+            delayMs,
+          }))
+      )(amazonOrderId, fetchDeadline);
+
+      if (!fetched.complete) {
+        if (now() >= fetchDeadline) {
+          stoppedEarly = true;
+          break;
+        }
+        continue;
+      }
+
+      checked += 1;
+      const stampedBase = stampCheckedAmazonOrder(order, syncedAt);
+
+      if (fetched.transactions.length === 0) {
+        if (persistEnabled) {
+          await (
+            options?.deps?.persistTimestamps ?? persistAmazonOrderFinancialsTimestamps
+          )(stampedBase);
+        }
+        saved += 1;
+        continue;
+      }
+
+      const snapshot = snapshotAmazonOrderFinancials(
+        amazonOrderId,
+        fetched.transactions,
+      );
+      const applied = applyAmazonFinancialsToOrder(order, snapshot, syncedAt);
+      const next: AppliedAmazonFinancials = {
+        ...applied,
+        amazonFeesSyncedAt: syncedAt,
+        amazonFeesDeferredSyncedAt: syncedAt,
+        amazonLabelSyncedAt: syncedAt,
+        changed: true,
+      };
+
+      if (applied.changed) {
+        if (persistEnabled) {
+          await (options?.deps?.persist ?? persistAmazonOrderFinancials)(next);
+        }
+        updated += 1;
+        saved += 1;
+      } else {
+        if (persistEnabled) {
+          await (
+            options?.deps?.persistTimestamps ?? persistAmazonOrderFinancialsTimestamps
+          )(next);
+        }
+        saved += 1;
+      }
     } catch (error) {
       const message =
         error instanceof Error
           ? error.message
           : `Amazon financials update failed for ${order.orderNumber}`;
       errors.push(message);
-      await recordAmazonFinancialsError(message, order);
+      if (!usingTestDeps) {
+        await recordAmazonFinancialsError(message, order);
+      }
     }
   }
 
   return {
     candidates: candidates.length,
+    checked,
+    saved,
     updated,
-    skipped: orders.length - candidates.length,
-    stoppedEarly,
+    skipped: orders.length - checked,
+    stoppedEarly: stoppedEarly || now() >= deadline,
     errors,
   };
 }

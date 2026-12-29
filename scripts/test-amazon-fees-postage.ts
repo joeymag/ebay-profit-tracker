@@ -1,10 +1,21 @@
 import assert from "node:assert/strict";
 
 import {
+  AMAZON_FINANCIALS_CRON_BUDGET_MS,
+  AMAZON_FINANCIALS_DEFERRED_OR_RECENT_COOLDOWN_MS,
+  AMAZON_FINANCIALS_DELAY_MS,
+  AMAZON_FINANCIALS_NO_FEE_COOLDOWN_MS,
+  AMAZON_FINANCIALS_SAVE_RESERVE_MS,
+  AMAZON_FINANCIALS_SETTLED_COOLDOWN_MS,
+  AMAZON_FINANCIALS_TIME_BUDGET_MS,
   applyAmazonFinancialsToOrder,
+  rankAmazonFinancialsCandidates,
   snapshotAmazonOrderFinancials,
+  syncAmazonOrderFinancials,
   type AmazonFinanceTransaction,
   type AmazonOrderFinancialsRow,
+  type AmazonOrderTransactionsFetch,
+  type AppliedAmazonFinancials,
 } from "../src/lib/amazon/sync-order-financials";
 import {
   AMAZON_FEES_POSTAGE_CUTOFF,
@@ -885,7 +896,590 @@ function testSaved224BecomesFlatPostage() {
   assert.equal(applied.amazonPostageSource, "flat_2_69");
 }
 
-function main() {
+function cloneRow(row: AmazonOrderFinancialsRow): AmazonOrderFinancialsRow {
+  return { ...row, trackingNumbers: [...row.trackingNumbers] };
+}
+
+function makeSyncStore(orders: AmazonOrderFinancialsRow[]) {
+  const rows = orders.map(cloneRow);
+  const persisted: string[] = [];
+  const timestampOnly: string[] = [];
+  return {
+    rows,
+    persisted,
+    timestampOnly,
+    loadOrders: async () => rows.map(cloneRow),
+    persist: async (row: AppliedAmazonFinancials) => {
+      const index = rows.findIndex((item) => item.shopifyId === row.shopifyId);
+      assert.ok(index >= 0);
+      rows[index] = cloneRow(row);
+      persisted.push(row.amazonOrderId ?? String(row.shopifyId));
+    },
+    persistTimestamps: async (
+      row: Pick<
+        AppliedAmazonFinancials,
+        | "shopifyId"
+        | "createdAt"
+        | "amazonFeesSyncedAt"
+        | "amazonFeesDeferredSyncedAt"
+        | "amazonLabelSyncedAt"
+      >,
+    ) => {
+      const index = rows.findIndex((item) => item.shopifyId === row.shopifyId);
+      assert.ok(index >= 0);
+      rows[index] = {
+        ...rows[index],
+        amazonFeesSyncedAt: row.amazonFeesSyncedAt,
+        amazonFeesDeferredSyncedAt: row.amazonFeesDeferredSyncedAt,
+        amazonLabelSyncedAt: row.amazonLabelSyncedAt,
+      };
+      timestampOnly.push(String(row.shopifyId));
+    },
+  };
+}
+
+function fakeClock(start = Date.parse(SYNCED_AT)) {
+  let current = start;
+  return {
+    now: () => current,
+    waitFn: async (ms: number) => {
+      current += ms;
+    },
+  };
+}
+
+function settledRow(
+  overrides: Partial<AmazonOrderFinancialsRow> = {},
+): AmazonOrderFinancialsRow {
+  const applied = applyAmazonFinancialsToOrder(
+    baseRow(overrides),
+    snapshotAmazonOrderFinancials(overrides.amazonOrderId ?? ORDER_ID, [
+      shipment({
+        status: "RELEASED",
+        orderId: overrides.amazonOrderId ?? ORDER_ID,
+      }),
+    ]),
+    SYNCED_AT,
+  );
+  return {
+    ...applied,
+    amazonFeesSyncedAt: applied.amazonFeesSyncedAt,
+    amazonFeesDeferredSyncedAt: applied.amazonFeesDeferredSyncedAt,
+    amazonLabelSyncedAt: applied.amazonLabelSyncedAt,
+  };
+}
+
+async function testSixMonthsManyCandidatesSaveWithinBudget() {
+  const start = Date.parse("2026-06-27T00:00:00.000Z");
+  const orders: AmazonOrderFinancialsRow[] = [];
+  for (let index = 0; index < 40; index += 1) {
+    const createdAt = new Date(start + index * 4 * 24 * 60 * 60 * 1000).toISOString();
+    const amazonOrderId = `203-0000000-${String(index).padStart(7, "0")}`;
+    orders.push(
+      baseRow({
+        shopifyId: 4000 + index,
+        orderNumber: `#${4000 + index}`,
+        createdAt,
+        amazonOrderId,
+        amazonFeesActual: null,
+        amazonFeeStatus: null,
+      }),
+    );
+  }
+  const store = makeSyncStore(orders);
+  const clock = fakeClock();
+  const fetched: string[] = [];
+  const result = await syncAmazonOrderFinancials({
+    timeBudgetMs: AMAZON_FINANCIALS_CRON_BUDGET_MS,
+    deps: {
+      loadOrders: store.loadOrders,
+      persist: store.persist,
+      persistTimestamps: store.persistTimestamps,
+      now: clock.now,
+      waitFn: clock.waitFn,
+      delayMs: AMAZON_FINANCIALS_DELAY_MS,
+      configured: true,
+      fetchOrderTransactions: async (amazonOrderId) => {
+        fetched.push(amazonOrderId);
+        return {
+          complete: true,
+          transactions: [
+            shipment({ status: "RELEASED", orderId: amazonOrderId }),
+          ],
+        };
+      },
+    },
+  });
+
+  assert.ok(result.candidates >= 40);
+  assert.ok(result.saved > 0);
+  assert.ok(result.updated > 0);
+  assert.ok(result.checked > 0);
+  assert.ok(result.saved < result.candidates);
+  assert.equal(result.stoppedEarly, true);
+  assert.ok(clock.now() - Date.parse(SYNCED_AT) <= AMAZON_FINANCIALS_CRON_BUDGET_MS);
+  assert.ok(
+    clock.now() - Date.parse(SYNCED_AT) >=
+      AMAZON_FINANCIALS_CRON_BUDGET_MS - AMAZON_FINANCIALS_SAVE_RESERVE_MS - AMAZON_FINANCIALS_DELAY_MS,
+  );
+  assert.equal(store.persisted.length, result.updated);
+  assert.ok(store.rows.some((row) => row.amazonFeesActual === 1.58));
+  assert.ok(store.rows.some((row) => row.amazonFeesActual == null));
+}
+
+async function testSecondRunProgressesToOtherOrders() {
+  const orders = [0, 1, 2, 3, 4].map((index) =>
+    baseRow({
+      shopifyId: 5000 + index,
+      orderNumber: `#${5000 + index}`,
+      createdAt: `2026-12-${String(20 + index).padStart(2, "0")}T10:00:00.000Z`,
+      amazonOrderId: `203-1111111-${String(index).padStart(7, "0")}`,
+    }),
+  );
+  const store = makeSyncStore(orders);
+  const fetchFor = (amazonOrderId: string): AmazonOrderTransactionsFetch => ({
+    complete: true,
+    transactions: [shipment({ status: "RELEASED", orderId: amazonOrderId })],
+  });
+
+  const firstClock = fakeClock();
+  const first = await syncAmazonOrderFinancials({
+    timeBudgetMs: AMAZON_FINANCIALS_SAVE_RESERVE_MS + AMAZON_FINANCIALS_DELAY_MS + 50,
+    deps: {
+      loadOrders: store.loadOrders,
+      persist: store.persist,
+      persistTimestamps: store.persistTimestamps,
+      now: firstClock.now,
+      waitFn: firstClock.waitFn,
+      delayMs: AMAZON_FINANCIALS_DELAY_MS,
+      configured: true,
+      fetchOrderTransactions: async (amazonOrderId) => fetchFor(amazonOrderId),
+    },
+  });
+  assert.ok(first.saved >= 1);
+  assert.ok(first.saved < 5);
+  const firstSavedIds = store.rows
+    .filter((row) => row.amazonFeesActual != null)
+    .map((row) => row.amazonOrderId);
+
+  const secondClock = fakeClock(Date.parse(SYNCED_AT) + 60_000);
+  const second = await syncAmazonOrderFinancials({
+    timeBudgetMs: AMAZON_FINANCIALS_SAVE_RESERVE_MS + AMAZON_FINANCIALS_DELAY_MS + 50,
+    deps: {
+      loadOrders: store.loadOrders,
+      persist: store.persist,
+      persistTimestamps: store.persistTimestamps,
+      now: secondClock.now,
+      waitFn: secondClock.waitFn,
+      delayMs: AMAZON_FINANCIALS_DELAY_MS,
+      configured: true,
+      fetchOrderTransactions: async (amazonOrderId) => fetchFor(amazonOrderId),
+    },
+  });
+  assert.ok(second.saved >= 1);
+  const secondSavedIds = store.rows
+    .filter((row) => row.amazonFeesActual != null)
+    .map((row) => row.amazonOrderId);
+  assert.ok(secondSavedIds.length > firstSavedIds.length);
+  assert.ok(
+    secondSavedIds.some((id) => id && !firstSavedIds.includes(id)),
+  );
+}
+
+async function testPartialFetchDoesNotOverwriteLabelOrReturn() {
+  const order = baseRow({
+    amazonFeesActual: 1.58,
+    amazonAdsFeeActual: 0,
+    amazonFeeStatus: "released",
+    amazonLabelCost: 3.07,
+    amazonLabelStatus: "released",
+    amazonReturnLabelCost: 2.79,
+    amazonReturnLabelStatus: "released",
+    amazonPostageSource: "amazon_label",
+    shippingLabelCost: 3.07,
+    cost: 10.44,
+    profit: -0.54,
+  });
+  const store = makeSyncStore([order]);
+  const clock = fakeClock();
+  const result = await syncAmazonOrderFinancials({
+    timeBudgetMs: AMAZON_FINANCIALS_TIME_BUDGET_MS,
+    deps: {
+      loadOrders: store.loadOrders,
+      persist: store.persist,
+      persistTimestamps: store.persistTimestamps,
+      now: clock.now,
+      waitFn: clock.waitFn,
+      configured: true,
+      fetchOrderTransactions: async () => ({
+        complete: false,
+        transactions: [shipment({ status: "RELEASED" })],
+      }),
+    },
+  });
+  assert.equal(result.checked, 0);
+  assert.equal(result.saved, 0);
+  assert.equal(store.persisted.length, 0);
+  assert.equal(store.timestampOnly.length, 0);
+  assert.equal(store.rows[0]?.amazonLabelCost, 3.07);
+  assert.equal(store.rows[0]?.amazonReturnLabelCost, 2.79);
+  assert.equal(store.rows[0]?.shippingLabelCost, 3.07);
+  assert.equal(store.rows[0]?.amazonPostageSource, "amazon_label");
+}
+
+async function testUnchangedCheckedOrderGetsSyncTimestamp() {
+  const order = settledRow({
+    amazonPostageSource: "flat_2_69",
+    shippingLabelCost: 2.69,
+  });
+  const beforeFees = order.amazonFeesActual;
+  const beforePostage = order.shippingLabelCost;
+  const store = makeSyncStore([
+    {
+      ...order,
+      amazonFeesSyncedAt: "2026-12-01T00:00:00.000Z",
+      amazonFeesDeferredSyncedAt: null,
+      amazonLabelSyncedAt: null,
+    },
+  ]);
+  const clock = fakeClock();
+  const result = await syncAmazonOrderFinancials({
+    timeBudgetMs: AMAZON_FINANCIALS_TIME_BUDGET_MS,
+    deps: {
+      loadOrders: store.loadOrders,
+      persist: store.persist,
+      persistTimestamps: store.persistTimestamps,
+      now: clock.now,
+      waitFn: clock.waitFn,
+      configured: true,
+      fetchOrderTransactions: async (amazonOrderId) => ({
+        complete: true,
+        transactions: [shipment({ status: "RELEASED", orderId: amazonOrderId })],
+      }),
+    },
+  });
+  assert.equal(result.checked, 1);
+  assert.equal(result.saved, 1);
+  assert.equal(result.updated, 0);
+  assert.equal(store.persisted.length, 0);
+  assert.equal(store.timestampOnly.length, 1);
+  assert.equal(store.rows[0]?.amazonFeesActual, beforeFees);
+  assert.equal(store.rows[0]?.shippingLabelCost, beforePostage);
+  assert.equal(store.rows[0]?.amazonFeesSyncedAt, SYNCED_AT);
+  assert.equal(store.rows[0]?.amazonLabelSyncedAt, SYNCED_AT);
+}
+
+async function testPreCutoffOrderNeverChangedBySync() {
+  const preCutoff = baseRow({
+    shopifyId: 1001,
+    orderNumber: "#1001",
+    createdAt: "2026-06-26T22:59:59.000Z",
+    amazonOrderId: "203-2222222-0000001",
+    shippingLabelCost: 2.58,
+    amazonFeesActual: 1.58,
+    amazonFeeStatus: "released",
+  });
+  const inScope = baseRow({
+    shopifyId: 1002,
+    orderNumber: "#1002",
+    createdAt: AMAZON_FEES_POSTAGE_CUTOFF,
+    amazonOrderId: "203-2222222-0000002",
+  });
+  const store = makeSyncStore([preCutoff, inScope]);
+  const clock = fakeClock();
+  const fetched: string[] = [];
+  const result = await syncAmazonOrderFinancials({
+    timeBudgetMs: AMAZON_FINANCIALS_TIME_BUDGET_MS,
+    deps: {
+      loadOrders: store.loadOrders,
+      persist: store.persist,
+      persistTimestamps: store.persistTimestamps,
+      now: clock.now,
+      waitFn: clock.waitFn,
+      configured: true,
+      fetchOrderTransactions: async (amazonOrderId) => {
+        fetched.push(amazonOrderId);
+        return {
+          complete: true,
+          transactions: [
+            shipment({ status: "RELEASED", orderId: amazonOrderId }),
+            label({
+              status: "RELEASED",
+              amount: -3.07,
+              orderId: amazonOrderId,
+            }),
+          ],
+        };
+      },
+    },
+  });
+  assert.equal(fetched.includes("203-2222222-0000001"), false);
+  assert.equal(result.candidates, 1);
+  assert.equal(store.rows[0]?.shippingLabelCost, 2.58);
+  assert.equal(store.rows[0]?.amazonFeesActual, 1.58);
+  assert.equal(store.rows[0]?.amazonFeesSyncedAt, null);
+  assert.equal(store.rows[1]?.amazonFeesActual, 1.58);
+  assert.equal(store.rows[1]?.shippingLabelCost, 3.07);
+}
+
+async function testSyncDeferredThenReleased() {
+  const order = baseRow({
+    shopifyId: 6001,
+    orderNumber: "#6001",
+    amazonOrderId: "203-3333333-0000001",
+  });
+  const store = makeSyncStore([order]);
+  const firstClock = fakeClock();
+  const first = await syncAmazonOrderFinancials({
+    timeBudgetMs: AMAZON_FINANCIALS_TIME_BUDGET_MS,
+    deps: {
+      loadOrders: store.loadOrders,
+      persist: store.persist,
+      persistTimestamps: store.persistTimestamps,
+      now: firstClock.now,
+      waitFn: firstClock.waitFn,
+      configured: true,
+      fetchOrderTransactions: async (amazonOrderId) => ({
+        complete: true,
+        transactions: [shipment({ status: "DEFERRED", orderId: amazonOrderId })],
+      }),
+    },
+  });
+  assert.equal(first.updated, 1);
+  assert.equal(store.rows[0]?.amazonFeesActual, null);
+  assert.equal(store.rows[0]?.amazonFeesDeferred, 1.58);
+  assert.equal(store.rows[0]?.amazonFeeStatus, "deferred");
+
+  const secondClock = fakeClock(
+    Date.parse(SYNCED_AT) + AMAZON_FINANCIALS_DEFERRED_OR_RECENT_COOLDOWN_MS + 1_000,
+  );
+  const second = await syncAmazonOrderFinancials({
+    timeBudgetMs: AMAZON_FINANCIALS_TIME_BUDGET_MS,
+    deps: {
+      loadOrders: store.loadOrders,
+      persist: store.persist,
+      persistTimestamps: store.persistTimestamps,
+      now: secondClock.now,
+      waitFn: secondClock.waitFn,
+      configured: true,
+      fetchOrderTransactions: async (amazonOrderId) => ({
+        complete: true,
+        transactions: [
+          shipment({ status: "DEFERRED", orderId: amazonOrderId }),
+          shipment({
+            status: "RELEASED",
+            orderId: amazonOrderId,
+            postedDate: "2026-12-28T10:00:00Z",
+          }),
+        ],
+      }),
+    },
+  });
+  assert.equal(second.updated, 1);
+  assert.equal(store.rows[0]?.amazonFeesActual, 1.58);
+  assert.equal(store.rows[0]?.amazonFeesDeferred, null);
+  assert.equal(store.rows[0]?.amazonFeeStatus, "released");
+}
+
+async function testSyncFlatPostageReplacedByLaterLabel() {
+  const order = baseRow({
+    shopifyId: 7001,
+    orderNumber: "#7001",
+    amazonOrderId: "203-4444444-0000001",
+  });
+  const store = makeSyncStore([order]);
+  const firstClock = fakeClock();
+  await syncAmazonOrderFinancials({
+    timeBudgetMs: AMAZON_FINANCIALS_TIME_BUDGET_MS,
+    deps: {
+      loadOrders: store.loadOrders,
+      persist: store.persist,
+      persistTimestamps: store.persistTimestamps,
+      now: firstClock.now,
+      waitFn: firstClock.waitFn,
+      configured: true,
+      fetchOrderTransactions: async (amazonOrderId) => ({
+        complete: true,
+        transactions: [shipment({ status: "DEFERRED", orderId: amazonOrderId })],
+      }),
+    },
+  });
+  assert.equal(store.rows[0]?.shippingLabelCost, 2.69);
+  assert.equal(store.rows[0]?.amazonPostageSource, "flat_2_69");
+
+  const secondClock = fakeClock(
+    Date.parse(SYNCED_AT) + AMAZON_FINANCIALS_DEFERRED_OR_RECENT_COOLDOWN_MS + 1_000,
+  );
+  await syncAmazonOrderFinancials({
+    timeBudgetMs: AMAZON_FINANCIALS_TIME_BUDGET_MS,
+    deps: {
+      loadOrders: store.loadOrders,
+      persist: store.persist,
+      persistTimestamps: store.persistTimestamps,
+      now: secondClock.now,
+      waitFn: secondClock.waitFn,
+      configured: true,
+      fetchOrderTransactions: async (amazonOrderId) => ({
+        complete: true,
+        transactions: [
+          shipment({ status: "DEFERRED", orderId: amazonOrderId }),
+          label({
+            status: "RELEASED",
+            amount: -3.07,
+            orderId: amazonOrderId,
+          }),
+        ],
+      }),
+    },
+  });
+  assert.equal(store.rows[0]?.shippingLabelCost, 3.07);
+  assert.equal(store.rows[0]?.amazonPostageSource, "amazon_label");
+}
+
+async function testEmptyAmazonResultStampsWithoutBlanking() {
+  const applied = applyAmazonFinancialsToOrder(
+    baseRow(),
+    snapshotAmazonOrderFinancials(ORDER_ID, [
+      shipment({ status: "RELEASED" }),
+      label({ status: "RELEASED", amount: -3.07 }),
+    ]),
+    SYNCED_AT,
+  );
+  const store = makeSyncStore([
+    {
+      ...applied,
+      amazonFeesSyncedAt: null,
+      amazonLabelSyncedAt: null,
+    },
+  ]);
+  const clock = fakeClock();
+  const result = await syncAmazonOrderFinancials({
+    timeBudgetMs: AMAZON_FINANCIALS_TIME_BUDGET_MS,
+    deps: {
+      loadOrders: store.loadOrders,
+      persist: store.persist,
+      persistTimestamps: store.persistTimestamps,
+      now: clock.now,
+      waitFn: clock.waitFn,
+      configured: true,
+      fetchOrderTransactions: async () => ({
+        complete: true,
+        transactions: [],
+      }),
+    },
+  });
+  assert.equal(result.checked, 1);
+  assert.equal(result.updated, 0);
+  assert.equal(store.persisted.length, 0);
+  assert.equal(store.rows[0]?.amazonFeesActual, 1.58);
+  assert.equal(store.rows[0]?.amazonLabelCost, 3.07);
+  assert.equal(store.rows[0]?.shippingLabelCost, 3.07);
+  assert.equal(store.rows[0]?.amazonFeesSyncedAt, SYNCED_AT);
+}
+
+function testPriorityPutsMissingFeesFirst() {
+  const missingFee = baseRow({
+    shopifyId: 1,
+    amazonOrderId: "203-5555555-0000001",
+    createdAt: "2026-07-01T00:00:00.000Z",
+  });
+  const deferred = baseRow({
+    shopifyId: 2,
+    amazonOrderId: "203-5555555-0000002",
+    createdAt: "2026-12-20T00:00:00.000Z",
+    amazonFeesDeferred: 1.58,
+    amazonFeeStatus: "deferred",
+  });
+  const ranked = rankAmazonFinancialsCandidates(
+    [deferred, missingFee],
+    Date.parse(SYNCED_AT),
+  );
+  assert.equal(ranked[0]?.shopifyId, 1);
+  assert.equal(ranked[1]?.shopifyId, 2);
+}
+
+function testRecentlyCheckedOrdersWaitForCooldown() {
+  const now = Date.parse(SYNCED_AT);
+  const recentlyCheckedNoFee = baseRow({
+    shopifyId: 11,
+    amazonOrderId: "203-6666666-0000011",
+    createdAt: "2026-12-28T10:00:00.000Z",
+    amazonFeesSyncedAt: new Date(now - 5 * 60 * 1000).toISOString(),
+    amazonFeesDeferredSyncedAt: new Date(now - 5 * 60 * 1000).toISOString(),
+    amazonLabelSyncedAt: new Date(now - 5 * 60 * 1000).toISOString(),
+  });
+  const neverCheckedNoFee = baseRow({
+    shopifyId: 12,
+    amazonOrderId: "203-6666666-0000012",
+    createdAt: "2026-12-28T11:00:00.000Z",
+  });
+  const recentlyCheckedDeferred = baseRow({
+    shopifyId: 13,
+    amazonOrderId: "203-6666666-0000013",
+    createdAt: "2026-12-20T10:00:00.000Z",
+    amazonFeesDeferred: 1.58,
+    amazonFeeStatus: "deferred",
+    amazonFeesDeferredSyncedAt: new Date(now - 20 * 60 * 1000).toISOString(),
+  });
+  const cooledNoFee = baseRow({
+    shopifyId: 14,
+    amazonOrderId: "203-6666666-0000014",
+    createdAt: "2026-12-27T10:00:00.000Z",
+    amazonFeesSyncedAt: new Date(
+      now - AMAZON_FINANCIALS_NO_FEE_COOLDOWN_MS - 1_000,
+    ).toISOString(),
+  });
+  const recentSettled = settledRow({
+    shopifyId: 15,
+    amazonOrderId: "203-6666666-0000015",
+    createdAt: "2026-12-22T14:00:00.000Z",
+  });
+  const ranked = rankAmazonFinancialsCandidates(
+    [
+      recentlyCheckedNoFee,
+      recentlyCheckedDeferred,
+      cooledNoFee,
+      {
+        ...recentSettled,
+        amazonFeesSyncedAt: new Date(now - 2 * 60 * 60 * 1000).toISOString(),
+        amazonFeesDeferredSyncedAt: new Date(now - 2 * 60 * 60 * 1000).toISOString(),
+        amazonLabelSyncedAt: new Date(now - 2 * 60 * 60 * 1000).toISOString(),
+      },
+      neverCheckedNoFee,
+    ],
+    now,
+  );
+  assert.deepEqual(
+    ranked.map((row) => row.shopifyId),
+    [12, 14, 15],
+  );
+
+  const olderSettled = settledRow({
+    shopifyId: 16,
+    amazonOrderId: "203-6666666-0000016",
+    createdAt: "2026-07-01T10:00:00.000Z",
+  });
+  const olderRanked = rankAmazonFinancialsCandidates(
+    [
+      {
+        ...olderSettled,
+        amazonFeesSyncedAt: new Date(
+          now - AMAZON_FINANCIALS_SETTLED_COOLDOWN_MS + 60_000,
+        ).toISOString(),
+        amazonFeesDeferredSyncedAt: new Date(
+          now - AMAZON_FINANCIALS_SETTLED_COOLDOWN_MS + 60_000,
+        ).toISOString(),
+        amazonLabelSyncedAt: new Date(
+          now - AMAZON_FINANCIALS_SETTLED_COOLDOWN_MS + 60_000,
+        ).toISOString(),
+      },
+    ],
+    now,
+  );
+  assert.equal(olderRanked.length, 0);
+}
+
+async function main() {
   testDeferredOnly();
   testDeferredThenReleased();
   testReleasedAndDeferredReleasedCountedOnce();
@@ -906,7 +1500,17 @@ function main() {
   testCutoffInstantIsInScope();
   testFullyReversedOutboundLabelUsesFlatPostage();
   testSaved224BecomesFlatPostage();
+  testPriorityPutsMissingFeesFirst();
+  testRecentlyCheckedOrdersWaitForCooldown();
+  await testSixMonthsManyCandidatesSaveWithinBudget();
+  await testSecondRunProgressesToOtherOrders();
+  await testPartialFetchDoesNotOverwriteLabelOrReturn();
+  await testUnchangedCheckedOrderGetsSyncTimestamp();
+  await testPreCutoffOrderNeverChangedBySync();
+  await testSyncDeferredThenReleased();
+  await testSyncFlatPostageReplacedByLaterLabel();
+  await testEmptyAmazonResultStampsWithoutBlanking();
   console.log("amazon fees and postage tests passed");
 }
 
-main();
+void main();
